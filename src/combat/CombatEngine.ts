@@ -1,6 +1,7 @@
 import { AudioEngine } from '../core/AudioEngine';
 import { computePlayerStats, getMaterialCount } from '../core/GameState';
 import { getMonstersForRealm, MONSTERS } from '../data/monsters';
+import { REALMS, SCHOOL_LABEL } from '../data/realms';
 import { rollRandomSkill } from '../data/skills';
 import {
   ElementSchool,
@@ -15,6 +16,14 @@ export interface CombatConfig {
   bossId?: string;
   waveCount?: number;
   title: string;
+  duelNpc?: {
+    id: string;
+    name: string;
+    title: string;
+    realmIndex: number;
+    school: ElementSchool;
+    lethal: boolean;
+  };
 }
 
 export interface CombatResult {
@@ -250,7 +259,7 @@ export class CombatEngine {
     this.mp = this.stats.mp;
     this.hpPills = getMaterialCount(save, 'pill_hp_1');
     this.mpPills = getMaterialCount(save, 'pill_mp_1');
-    this.totalWaves = config.bossId ? 1 : config.waveCount || 2;
+    this.totalWaves = config.bossId || config.duelNpc ? 1 : config.waveCount || 2;
 
     this.resize();
     this.bindInputs();
@@ -985,6 +994,37 @@ export class CombatEngine {
   }
 
   private spawnWave(): void {
+    if (this.config.duelNpc) {
+      const dn = this.config.duelNpc;
+      const realm = REALMS[dn.realmIndex] || REALMS[0];
+      const accentMap: Record<ElementSchool, string> = {
+        sword: '#2e8b7d',
+        fire: '#d94e28',
+        thunder: '#6b4ce6',
+        blade: '#9e1f1f',
+        wind: '#3ba68c',
+        wood: '#2d8659',
+      };
+      const npcTpl: MonsterTemplate = {
+        id: dn.id,
+        name: dn.name,
+        title: `${realm.name}期 · ${SCHOOL_LABEL[dn.school]} · ${dn.title}`,
+        isBoss: true,
+        realmLevel: dn.realmIndex,
+        hp: Math.round(realm.baseHp * 4.2),
+        atk: Math.round(realm.baseAtk * 1.1),
+        speed: 130 + dn.realmIndex * 5,
+        radius: 26,
+        color: '#1f1d1a',
+        accentColor: accentMap[dn.school] || '#b83b2a',
+        behavior: dn.realmIndex >= 2 ? 'boss_shanhui' : 'boss_wuluo',
+        expReward: Math.round(realm.maxExp[0] * 0.45),
+        goldReward: Math.round(160 * Math.pow(1.65, dn.realmIndex)),
+      };
+      this.enemies.push(this.createEnemyEntity(npcTpl, ARENA_W / 2, 220));
+      return;
+    }
+
     if (this.config.bossId) {
       const bossTpl = MONSTERS[this.config.bossId] || MONSTERS.boss_wuluo;
       this.enemies.push(this.createEnemyEntity(bossTpl, ARENA_W / 2, 200));

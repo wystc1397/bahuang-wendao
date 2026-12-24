@@ -12,6 +12,75 @@ export type SkillSlot =
   | 'mind_atk'
   | 'mind_def';
 
+export type SectRank = 'none' | 'outer' | 'inner' | 'core' | 'elder' | 'master';
+
+export type NpcPersonality = '仁善' | '狂傲' | '孤僻' | '邪魅' | '护短' | '潇洒';
+
+export type NpcRelation = '陌生' | '好友' | '结义' | '道侣' | '师父' | '仇敌';
+
+export interface SectDef {
+  id: string;
+  name: string;
+  region: string;
+  schoolFocus: [ElementSchool, ElementSchool];
+  nodeId: string;
+  desc: string;
+  color: string;
+}
+
+export interface SectTask {
+  id: string;
+  title: string;
+  desc: string;
+  kind: 'donate_gold' | 'donate_herb' | 'hunt';
+  targetId?: string;
+  needCount: number;
+  progress: number;
+  rewardContrib: number;
+  rewardGold: number;
+  completed: boolean;
+}
+
+export interface PlayerSectState {
+  sectId: string | null;
+  rank: SectRank;
+  contribution: number;
+  tasks: SectTask[];
+  monthTasksRefreshed: number;
+  masterDecreeUsedMonth?: number;
+}
+
+export interface NpcEntity {
+  id: string;
+  name: string;
+  gender: '男' | '女';
+  personality: NpcPersonality;
+  school: ElementSchool;
+  realmIndex: number;
+  subStage: number;
+  sectId: string | null;
+  nodeId: string;
+  affinity: number; // -100 .. 100
+  relation: NpcRelation;
+  alive: boolean;
+  gold: number;
+  title: string;
+}
+
+export interface AuctionLot {
+  id: string;
+  kind: 'skill' | 'material' | 'artifact';
+  name: string;
+  rarity: Rarity;
+  desc: string;
+  basePrice: number;
+  skill?: SkillItem;
+  materialId?: string;
+  materialCount?: number;
+  artifact?: ArtifactItem;
+  sold?: boolean;
+}
+
 export interface InnateTrait {
   id: string;
   name: string;
@@ -67,7 +136,7 @@ export interface SkillItem {
   school: ElementSchool;
   slot: SkillSlot;
   rarity: Rarity;
-  realmReq: number; // 0=炼气 .. 9=登仙
+  realmReq: number;
   desc: string;
   baseDamage: number;
   cooldown: number;
@@ -118,7 +187,7 @@ export interface InventoryMaterial {
 }
 
 export interface RealmDef {
-  index: number; // 0..9
+  index: number;
   name: string;
   subNames: [string, string, string];
   maxExp: [number, number, number];
@@ -135,7 +204,7 @@ export interface RealmDef {
   implemented: boolean;
 }
 
-export type MapNodeType = 'town' | 'spirit_vein' | 'beast_lair' | 'secret_realm' | 'adventure' | 'mountain';
+export type MapNodeType = 'town' | 'sect' | 'spirit_vein' | 'beast_lair' | 'secret_realm' | 'adventure' | 'mountain';
 
 export interface MapNode {
   id: string;
@@ -143,10 +212,11 @@ export interface MapNode {
   type: MapNodeType;
   x: number;
   y: number;
-  realmLevel: number; // 0..9
+  realmLevel: number;
   discovered: boolean;
   cleared?: boolean;
   bossId?: string;
+  sectId?: string;
   desc: string;
   rewardHint?: string;
 }
@@ -234,11 +304,11 @@ export interface SaveData {
   year: number;
   month: number;
   day: number;
-  realmIndex: number; // 0..9 全十境
-  subStage: number; // 0..2
+  realmIndex: number;
+  subStage: number;
   exp: number;
   gold: number;
-  daoEssence?: number; // 参悟道韵（分解功法或奇遇获得）
+  daoEssence?: number;
   breakthroughBonusPct: number;
   innateTraits: InnateTrait[];
   destinies: string[];
@@ -256,5 +326,10 @@ export interface SaveData {
   currentNodeId: string;
   shop: ShopStock;
   monthlyBuff?: { name: string; expPct?: number; goldPct?: number };
+  // 阶段 3 新增：宗门、活 NPC 生态、季度拍卖会
+  sect?: PlayerSectState;
+  npcs?: NpcEntity[];
+  auctionLots?: AuctionLot[];
+  auctionMonth?: number;
   logs: string[];
 }

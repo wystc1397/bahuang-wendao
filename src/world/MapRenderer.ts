@@ -5,6 +5,7 @@ const WORLD_H = 960;
 
 const NODE_COLORS: Record<string, { bg: string; border: string; icon: string }> = {
   town: { bg: '#b83b2a', border: '#6b1c12', icon: '城' },
+  sect: { bg: '#1e5b7a', border: '#0f3347', icon: '宗' },
   spirit_vein: { bg: '#2e8b7d', border: '#175249', icon: '灵' },
   beast_lair: { bg: '#5e4637', border: '#2e2018', icon: '妖' },
   secret_realm: { bg: '#6b4ce6', border: '#38228a', icon: '秘' },

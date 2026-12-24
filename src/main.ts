@@ -5,18 +5,21 @@ import {
   addLog,
   addMaterial,
   advanceDays,
+  checkEnemyAmbush,
   computePlayerStats,
   createNewSave,
   gainExp,
   gainGold,
   getCurrentMaxExp,
   getRealmDisplayName,
+  progressSectHuntTasks,
 } from './core/GameState';
 import { SaveManager } from './core/SaveManager';
 import { ADVENTURE_EVENTS } from './data/events';
 import { MATERIALS, RARITY_LABEL, REALMS } from './data/realms';
 import { rollInnateTraits } from './data/traits';
-import { ElementSchool, InnateTrait, MapNode, SaveData } from './types/game';
+import { SECT_RANK_INFO, SECTS } from './data/worldSocial';
+import { ElementSchool, InnateTrait, MapNode, NpcEntity, SaveData } from './types/game';
 import {
   openAdventureModal,
   openAlchemyModal,
@@ -25,6 +28,7 @@ import {
   openSettingsModal,
   openTownModal,
 } from './ui/Modals';
+import { openAuctionModal, openSectModal, openSocialModal } from './ui/SocialModals';
 import { showToast } from './ui/Toast';
 import { WorldMapView } from './world/MapRenderer';
 
@@ -121,11 +125,11 @@ function renderTitleScreen(): void {
                 <div class="seal-badge" style="margin:0;width:48px;height:48px;font-size:26px;">道</div>
                 <div>
                   <h1>八荒问道</h1>
-                  <div class="sub">水墨横屏修仙 · 全十境/六流派</div>
+                  <div class="sub">完整版 · 全十境/六流派/宗门社交</div>
                 </div>
               </div>
               <p style="font-size:12px;color:var(--ink-soft);line-height:1.5;margin:8px 0;">
-                从炼气一路登仙！含功法参悟洗炼、炼丹炉、本命法宝与八大山海神兽。
+                含十重境界、六大流派、参悟炼丹法宝、宗门晋升至宗主、活 NPC 社交双修仇杀与拍卖会！
               </p>
             </div>
             <div style="display:flex;flex-direction:column;gap:6px;">
@@ -243,10 +247,12 @@ function renderWorldScreen(): void {
       <div class="hud-bottom">
         <div class="hud-actions">
           <button class="ink-btn" id="btn-char">人物</button>
-          <button class="ink-btn" id="btn-skills">功法参悟</button>
+          <button class="ink-btn" id="btn-skills">功法</button>
           <button class="ink-btn" id="btn-artifact">法宝</button>
-          <button class="ink-btn jade" id="btn-alchemy">炼丹炉</button>
-          <button class="ink-btn" id="btn-bag">储物戒</button>
+          <button class="ink-btn jade" id="btn-alchemy">炼丹</button>
+          <button class="ink-btn" id="btn-sect">宗门</button>
+          <button class="ink-btn" id="btn-social">人际</button>
+          <button class="ink-btn" id="btn-bag">储物</button>
           <button class="ink-btn primary" id="btn-breakthrough">突破</button>
           <button class="ink-btn ghost" id="btn-center">定位</button>
         </div>
@@ -271,10 +277,13 @@ function renderWorldScreen(): void {
 
     const pHud = document.getElementById('world-player-hud');
     if (pHud) {
+      const sectName = s.sect?.sectId ? SECTS.find((x) => x.id === s.sect?.sectId)?.name : null;
+      const rankLabel = s.sect?.sectId ? SECT_RANK_INFO[s.sect.rank].name : null;
       pHud.innerHTML = `
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <b style="font-size:14px;">${s.name}</b>
           <span class="tag-pill">${getRealmDisplayName(s)}</span>
+          ${sectName ? `<span class="tag-pill">${sectName}·${rankLabel}</span>` : ''}
           <span style="font-size:12px;color:var(--gold);font-weight:700;">灵石 ${s.gold}</span>
           ${s.equippedArtifact ? `<span class="tag-pill rarity-${s.equippedArtifact.rarity}">${s.equippedArtifact.name}</span>` : ''}
         </div>
@@ -320,7 +329,12 @@ function renderWorldScreen(): void {
       if (!isHere) {
         actionBtn = `<button class="ink-btn primary" data-travel>御剑前往（耗时 ${travelDays} 日）</button>`;
       } else if (selectedNode.type === 'town') {
-        actionBtn = `<button class="ink-btn primary" data-enter-town>进入${selectedNode.name}（坊市/宝阁/客栈）</button>`;
+        actionBtn = `
+          <button class="ink-btn jade" data-open-auction>八荒拍卖会</button>
+          <button class="ink-btn primary" data-enter-town>进入${selectedNode.name}</button>
+        `;
+      } else if (selectedNode.type === 'sect') {
+        actionBtn = `<button class="ink-btn primary" data-enter-sect>步入${selectedNode.name}大殿</button>`;
       } else if (selectedNode.type === 'spirit_vein') {
         actionBtn = `<button class="ink-btn jade" data-cultivate>灵脉打坐修炼（耗时 8 日）</button>`;
       } else if (selectedNode.type === 'beast_lair') {
@@ -349,6 +363,12 @@ function renderWorldScreen(): void {
         mapView?.selectNodeById(selectedNode.id);
         showToast(`抵达【${selectedNode.name}】`);
         if (msg) showToast(msg, 3600);
+        const ambusher = checkEnemyAmbush(s);
+        if (ambusher) {
+          showToast(`仇敌【${ambusher.name}】半路拦杀寻仇！`, 3000);
+          startNpcDuel(ambusher, true);
+          return;
+        }
         refreshWorldHud();
       });
 
@@ -356,6 +376,17 @@ function renderWorldScreen(): void {
         if (!selectedNode) return;
         AudioEngine.playClick();
         openTownModal(s, selectedNode.name, refreshWorldHud);
+      });
+
+      insp.querySelector('[data-open-auction]')?.addEventListener('click', () => {
+        AudioEngine.playClick();
+        openAuctionModal(s, refreshWorldHud);
+      });
+
+      insp.querySelector('[data-enter-sect]')?.addEventListener('click', () => {
+        if (!selectedNode) return;
+        AudioEngine.playClick();
+        openSectModal(s, selectedNode.sectId || null, refreshWorldHud);
       });
 
       insp.querySelector('[data-cultivate]')?.addEventListener('click', () => {
@@ -409,6 +440,21 @@ function renderWorldScreen(): void {
     }
   };
 
+  const startNpcDuel = (npc: NpcEntity, lethal: boolean) => {
+    startCombat({
+      realmLevel: npc.realmIndex,
+      title: lethal ? `生死夺宝 · ${npc.name}` : `修士切磋 · ${npc.name}`,
+      duelNpc: {
+        id: npc.id,
+        name: npc.name,
+        title: npc.title,
+        realmIndex: npc.realmIndex,
+        school: npc.school,
+        lethal,
+      },
+    });
+  };
+
   document.getElementById('btn-char')?.addEventListener('click', () => {
     AudioEngine.playClick();
     openCharacterModal(save, refreshWorldHud, 'stats');
@@ -424,6 +470,14 @@ function renderWorldScreen(): void {
   document.getElementById('btn-alchemy')?.addEventListener('click', () => {
     AudioEngine.playClick();
     openAlchemyModal(save, refreshWorldHud);
+  });
+  document.getElementById('btn-sect')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openSectModal(save, save.sect?.sectId || null, refreshWorldHud);
+  });
+  document.getElementById('btn-social')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openSocialModal(save, startNpcDuel, refreshWorldHud);
   });
   document.getElementById('btn-bag')?.addEventListener('click', () => {
     AudioEngine.playClick();
@@ -586,6 +640,32 @@ function startCombat(config: CombatConfig): void {
       save.skillBag.unshift(res.droppedSkill);
     }
 
+    let socialNote = '';
+    if (res.victory) {
+      if (config.duelNpc) {
+        const npc = save.npcs?.find((n) => n.id === config.duelNpc!.id);
+        if (npc) {
+          if (config.duelNpc.lethal) {
+            npc.alive = false;
+            const lootGold = npc.gold;
+            save.gold += lootGold;
+            addMaterial(save, 'herb_xingchen', 1);
+            socialNote = `你斩杀了【${npc.name}】，搜刮其储物袋获得 ${lootGold} 灵石与星辰紫芝 ×1！`;
+            addLog(save, socialNote);
+          } else {
+            npc.affinity = Math.min(100, npc.affinity + 12);
+            socialNote = `以武会友！你击败了【${npc.name}】，对方心悦诚服，好感 +12！`;
+            addLog(save, socialNote);
+          }
+        }
+      } else {
+        const doneTasks = progressSectHuntTasks(save);
+        if (doneTasks > 0) {
+          socialNote = `已自动完成宗门除魔悬赏，宗门贡献已入账！`;
+        }
+      }
+    }
+
     const monthMsg = advanceDays(save, 2);
     addLog(
       save,
@@ -600,16 +680,17 @@ function startCombat(config: CombatConfig): void {
     backdrop.innerHTML = `
       <div class="modal-panel" style="max-width:460px;">
         <div class="modal-header">
-          <h2>${res.victory ? '✦ 斩妖凯旋 ✦' : '重伤暂避'}</h2>
+          <h2>${res.victory ? '✦ 凯旋而归 ✦' : '重伤暂避'}</h2>
         </div>
         <div class="modal-body">
           <p style="font-size:14px;margin-top:0;">
-            ${res.victory ? '道友仙法纵横，此间妖邪已悉数伏诛！' : '敌势凶猛，你施展保命身法撤回大地图，建议前往客栈休整。'}
+            ${res.victory ? '道友仙法纵横，此战大获全胜！' : '敌势凶猛，你施展保命身法撤回大地图，建议前往客栈休整。'}
           </p>
           <div class="stat-strip" style="margin-bottom:10px;">
             <span>修为 <b>+${expActual}</b></span>
             <span>灵石 <b>+${goldActual}</b></span>
           </div>
+          ${socialNote ? `<p style="font-size:13px;color:var(--vermilion);font-weight:700;">${socialNote}</p>` : ''}
           ${
             matLines.length > 0
               ? `<p style="font-size:13px;color:var(--jade);font-weight:700;">天材地宝/灵草掉落：${matLines.join('、')}</p>`

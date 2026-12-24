@@ -2,9 +2,16 @@ import { MONTHLY_BUFFS } from '../data/events';
 import { ARTIFACT_TEMPLATES, MATERIALS, REALMS } from '../data/realms';
 import { createStarterLoadout, rollRandomSkill } from '../data/skills';
 import {
+  generateAuctionLots,
+  generateInitialNpcs,
+  generateSectTasks,
+  SECT_RANK_INFO,
+} from '../data/worldSocial';
+import {
   ArtifactItem,
   ElementSchool,
   InnateTrait,
+  NpcEntity,
   PlayerStats,
   SaveData,
   ShopStock,
@@ -15,15 +22,13 @@ import { generateYongningMap } from '../world/MapGenerator';
 import { SaveManager } from './SaveManager';
 
 export function migrateSave(save: SaveData): SaveData {
-  // 兼容阶段 1 老存档：无痛补全六流派资质、道韵、法宝与三州大地图
-  save.version = 2;
+  save.version = 3;
   if (!save.baseAptitude.blade) save.baseAptitude.blade = 16 + Math.floor(Math.random() * 14);
   if (!save.baseAptitude.wind) save.baseAptitude.wind = 16 + Math.floor(Math.random() * 14);
   if (!save.baseAptitude.wood) save.baseAptitude.wood = 16 + Math.floor(Math.random() * 14);
   if (typeof save.daoEssence !== 'number') save.daoEssence = 120;
   if (!save.artifactBag) save.artifactBag = [];
 
-  // 合并新增地图节点
   const fullNodes = generateYongningMap();
   const existingMap = new Map(save.mapNodes.map((n) => [n.id, n]));
   save.mapNodes = fullNodes.map((fn) => {
@@ -33,6 +38,22 @@ export function migrateSave(save: SaveData): SaveData {
 
   if (!save.shop.artifacts) {
     save.shop.artifacts = rollShopArtifacts(save.realmIndex);
+  }
+  if (!save.sect) {
+    save.sect = {
+      sectId: null,
+      rank: 'none',
+      contribution: 0,
+      tasks: generateSectTasks(save.realmIndex),
+      monthTasksRefreshed: save.year * 12 + save.month,
+    };
+  }
+  if (!save.npcs || save.npcs.length === 0) {
+    save.npcs = generateInitialNpcs();
+  }
+  if (!save.auctionLots) {
+    save.auctionLots = generateAuctionLots(save.realmIndex);
+    save.auctionMonth = save.year * 12 + save.month;
   }
   return save;
 }
@@ -91,6 +112,16 @@ export function createNewSave(
     currentNodeId: 'town_xinyue',
     shop: generateShopStock(0, 1),
     monthlyBuff: MONTHLY_BUFFS[0],
+    sect: {
+      sectId: null,
+      rank: 'none',
+      contribution: 0,
+      tasks: generateSectTasks(0),
+      monthTasksRefreshed: 13,
+    },
+    npcs: generateInitialNpcs(),
+    auctionLots: generateAuctionLots(0),
+    auctionMonth: 13,
     logs: ['你踏入永宁州新月城，正式开启逆天修仙之路。'],
   };
   SaveManager.save(save);
@@ -322,11 +353,94 @@ export function advanceDays(save: SaveData, days: number): string | null {
     });
     save.hpRatio = Math.min(1, save.hpRatio + 0.25);
     save.mpRatio = Math.min(1, save.mpRatio + 0.35);
-    monthMsg = `岁月流转，已至 ${save.year} 年 ${save.month} 月。天地异象：${buff.name}。三州坊市与奇遇均已刷新！`;
+
+    const extras: string[] = [];
+
+    // 1. 宗门月俸与悬赏刷新
+    if (save.sect && save.sect.sectId) {
+      const info = SECT_RANK_INFO[save.sect.rank];
+      if (info.salaryGold > 0) {
+        save.gold += info.salaryGold;
+        save.daoEssence = (save.daoEssence || 0) + info.salaryDao;
+        extras.push(`领宗门俸禄 +${info.salaryGold}灵石/+${info.salaryDao}道韵`);
+      }
+      save.sect.tasks = generateSectTasks(save.realmIndex);
+      save.sect.monthTasksRefreshed = monthKey;
+    }
+
+    // 2. 季度拍卖会刷新（3/6/9/12 月）
+    if (save.month % 3 === 0) {
+      save.auctionLots = generateAuctionLots(save.realmIndex);
+      save.auctionMonth = monthKey;
+      extras.push('八荒季度拍卖会已于各大城镇盛大开启！');
+    }
+
+    // 3. 活的 NPC 独立演进 AI
+    if (save.npcs && save.npcs.length > 0) {
+      const safeNodes = save.mapNodes.filter((n) => n.type === 'town' || n.type === 'sect');
+      let gossipRecorded = false;
+      for (const npc of save.npcs) {
+        if (!npc.alive) continue;
+        // 游历迁徙
+        if (Math.random() < 0.35 && safeNodes.length > 0) {
+          npc.nodeId = safeNodes[Math.floor(Math.random() * safeNodes.length)].id;
+        }
+        // 自主修炼突破
+        if (Math.random() < 0.16 && npc.realmIndex < 9) {
+          npc.subStage += 1;
+          if (npc.subStage > 2) {
+            npc.subStage = 0;
+            npc.realmIndex += 1;
+            if (!gossipRecorded) {
+              gossipRecorded = true;
+              addLog(save, `【八荒传闻】${npc.name}闭关破境，成功晋升【${REALMS[npc.realmIndex]?.name}境】！`);
+            }
+          }
+        }
+        // 道侣/结义/好友过月寄礼
+        if ((npc.relation === '道侣' || npc.relation === '结义' || npc.relation === '师父') && Math.random() < 0.45) {
+          const giftGold = Math.round(90 * Math.pow(1.45, Math.min(npc.realmIndex, save.realmIndex)));
+          save.gold += giftGold;
+          extras.push(`${npc.relation}【${npc.name}】飞剑传书赠你 ${giftGold} 灵石`);
+        }
+      }
+    }
+
+    monthMsg = `岁月流转，已至 ${save.year} 年 ${save.month} 月。${buff.name}。${
+      extras.length > 0 ? extras.join('；') : ''
+    }`;
     addLog(save, monthMsg);
   }
   SaveManager.save(save);
   return monthMsg;
+}
+
+export function checkEnemyAmbush(save: SaveData): NpcEntity | null {
+  if (!save.npcs) return null;
+  const enemies = save.npcs.filter((n) => n.alive && n.relation === '仇敌');
+  if (enemies.length === 0) return null;
+  if (Math.random() < 0.25) {
+    return enemies[Math.floor(Math.random() * enemies.length)];
+  }
+  return null;
+}
+
+export function progressSectHuntTasks(save: SaveData): number {
+  if (!save.sect || !save.sect.sectId) return 0;
+  let completedNow = 0;
+  for (const t of save.sect.tasks) {
+    if (!t.completed && t.kind === 'hunt') {
+      t.progress += 1;
+      if (t.progress >= t.needCount) {
+        t.completed = true;
+        save.sect.contribution += t.rewardContrib;
+        save.gold += t.rewardGold;
+        completedNow += 1;
+        addLog(save, `完成宗门悬赏【${t.title}】，获得贡献 +${t.rewardContrib}、灵石 +${t.rewardGold}！`);
+      }
+    }
+  }
+  return completedNow;
 }
 
 export function gainExp(save: SaveData, rawAmount: number): number {
