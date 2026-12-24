@@ -1,4 +1,5 @@
 import { SaveData } from '../types/game';
+import { migrateSave } from './GameState';
 
 const STORAGE_PREFIX = 'bahuang_wendao_slot_';
 const MAX_SLOTS = 3;
@@ -23,7 +24,7 @@ export const SaveManager = {
       if (!raw) return null;
       const parsed = JSON.parse(raw) as SaveData;
       if (!parsed || typeof parsed.name !== 'string') return null;
-      return parsed;
+      return migrateSave(parsed);
     } catch {
       return null;
     }
@@ -64,8 +65,9 @@ export const SaveManager = {
       const parsed = JSON.parse(json) as SaveData;
       if (!parsed || !parsed.name || typeof parsed.realmIndex !== 'number') return null;
       parsed.slotId = targetSlotId;
-      this.save(parsed);
-      return parsed;
+      const migrated = migrateSave(parsed);
+      this.save(migrated);
+      return migrated;
     } catch {
       return null;
     }

@@ -1,7 +1,7 @@
 import { MapNode, SaveData } from '../types/game';
 
-const WORLD_W = 1650;
-const WORLD_H = 980;
+const WORLD_W = 3040;
+const WORLD_H = 960;
 
 const NODE_COLORS: Record<string, { bg: string; border: string; icon: string }> = {
   town: { bg: '#b83b2a', border: '#6b1c12', icon: '城' },
@@ -29,15 +29,17 @@ export class WorldMapView {
   private time = 0;
   private destroyed = false;
 
-  // 预生成的远山轮廓
   private mountains = [
-    { x: 180, y: 180, w: 320, h: 120, alpha: 0.14 },
+    { x: 180, y: 170, w: 320, h: 120, alpha: 0.14 },
     { x: 540, y: 150, w: 420, h: 150, alpha: 0.12 },
     { x: 1020, y: 140, w: 460, h: 170, alpha: 0.15 },
-    { x: 1380, y: 180, w: 300, h: 130, alpha: 0.12 },
-    { x: 260, y: 800, w: 380, h: 140, alpha: 0.13 },
-    { x: 860, y: 820, w: 480, h: 160, alpha: 0.14 },
-    { x: 1320, y: 840, w: 360, h: 140, alpha: 0.16 },
+    { x: 1550, y: 130, w: 480, h: 170, alpha: 0.14 },
+    { x: 2150, y: 150, w: 460, h: 165, alpha: 0.15 },
+    { x: 2720, y: 160, w: 420, h: 160, alpha: 0.16 },
+    { x: 320, y: 810, w: 380, h: 140, alpha: 0.13 },
+    { x: 960, y: 820, w: 480, h: 160, alpha: 0.14 },
+    { x: 1680, y: 830, w: 500, h: 160, alpha: 0.15 },
+    { x: 2450, y: 820, w: 520, h: 170, alpha: 0.16 },
   ];
 
   constructor(canvas: HTMLCanvasElement, save: SaveData, onSelectNode: (node: MapNode) => void) {
@@ -155,7 +157,6 @@ export class WorldMapView {
     const w = this.canvas.getBoundingClientRect().width;
     const h = this.canvas.getBoundingClientRect().height;
 
-    // 宣纸底色
     const grad = ctx.createLinearGradient(0, 0, w, h);
     grad.addColorStop(0, '#f5f0e3');
     grad.addColorStop(0.5, '#ede4d0');
@@ -166,7 +167,7 @@ export class WorldMapView {
     ctx.save();
     ctx.translate(-this.camX, -this.camY);
 
-    // 淡墨网格纹理
+    // 宣纸网格
     ctx.strokeStyle = 'rgba(31, 29, 26, 0.045)';
     ctx.lineWidth = 1;
     for (let x = 0; x <= WORLD_W; x += 80) {
@@ -182,15 +183,16 @@ export class WorldMapView {
       ctx.stroke();
     }
 
-    // 灵河水墨飘带
+    // 贯穿三州的灵河水墨长卷
     ctx.save();
     ctx.strokeStyle = 'rgba(46, 139, 125, 0.16)';
-    ctx.lineWidth = 42;
+    ctx.lineWidth = 44;
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(60, 740);
-    ctx.bezierCurveTo(380, 620, 620, 320, 960, 520);
-    ctx.bezierCurveTo(1200, 660, 1380, 380, 1600, 420);
+    ctx.bezierCurveTo(420, 620, 700, 320, 1180, 520);
+    ctx.bezierCurveTo(1600, 680, 1950, 310, 2380, 480);
+    ctx.bezierCurveTo(2650, 580, 2820, 360, 2980, 420);
     ctx.stroke();
     ctx.strokeStyle = 'rgba(46, 139, 125, 0.25)';
     ctx.lineWidth = 10;
@@ -208,23 +210,25 @@ export class WorldMapView {
       ctx.fill();
     }
 
-    // 区域水墨大字水印
+    // 三州水墨大字水印
     ctx.save();
-    ctx.font = '700 64px "Songti SC", serif';
+    ctx.font = '700 66px "Songti SC", serif';
     ctx.fillStyle = 'rgba(31, 29, 26, 0.055)';
-    ctx.fillText('永 宁 州', 560, 260);
+    ctx.fillText('永 宁 州', 520, 260);
+    ctx.fillText('云 陌 州', 1660, 260);
+    ctx.fillText('慕 仙 洲', 2460, 260);
     ctx.restore();
 
-    // 节点间虚线古道
+    // 节点古道连线
     ctx.save();
-    ctx.strokeStyle = 'rgba(90, 85, 76, 0.32)';
+    ctx.strokeStyle = 'rgba(90, 85, 76, 0.3)';
     ctx.lineWidth = 2;
     ctx.setLineDash([6, 6]);
     const nodes = this.save.mapNodes;
     for (let i = 0; i < nodes.length; i++) {
       for (let j = i + 1; j < nodes.length; j++) {
         const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
-        if (d < 340) {
+        if (d < 360) {
           ctx.beginPath();
           ctx.moveTo(nodes[i].x, nodes[i].y);
           ctx.lineTo(nodes[j].x, nodes[j].y);
@@ -240,7 +244,6 @@ export class WorldMapView {
       const isCurrent = node.id === this.save.currentNodeId;
       const isSelected = node.id === this.selectedId;
 
-      // 选中脉冲光圈
       if (isSelected) {
         const pulse = 28 + Math.sin(this.time * 4.5) * 4;
         ctx.beginPath();
@@ -250,13 +253,11 @@ export class WorldMapView {
         ctx.stroke();
       }
 
-      // 节点水墨晕影
       ctx.beginPath();
       ctx.arc(node.x, node.y + 3, 22, 0, Math.PI * 2);
       ctx.fillStyle = 'rgba(31, 29, 26, 0.16)';
       ctx.fill();
 
-      // 主印章圆
       ctx.beginPath();
       ctx.arc(node.x, node.y, 20, 0, Math.PI * 2);
       ctx.fillStyle = node.cleared && node.type === 'adventure' ? '#9e9788' : style.bg;
@@ -265,24 +266,21 @@ export class WorldMapView {
       ctx.strokeStyle = style.border;
       ctx.stroke();
 
-      // 内圈宣纸描边
       ctx.beginPath();
       ctx.arc(node.x, node.y, 16, 0, Math.PI * 2);
       ctx.lineWidth = 1;
       ctx.strokeStyle = 'rgba(244, 239, 226, 0.5)';
       ctx.stroke();
 
-      // 节点字标
       ctx.fillStyle = '#f4efe2';
       ctx.font = '700 15px "Songti SC", serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(style.icon, node.x, node.y + 1);
 
-      // 节点地名牌匾
       ctx.font = '700 13px "Songti SC", serif';
       const tw = ctx.measureText(node.name).width + 14;
-      ctx.fillStyle = 'rgba(248, 243, 232, 0.88)';
+      ctx.fillStyle = 'rgba(248, 243, 232, 0.9)';
       ctx.fillRect(node.x - tw / 2, node.y + 24, tw, 20);
       ctx.strokeStyle = 'rgba(31, 29, 26, 0.45)';
       ctx.lineWidth = 1;
@@ -290,7 +288,6 @@ export class WorldMapView {
       ctx.fillStyle = '#1f1d1a';
       ctx.fillText(node.name, node.x, node.y + 34);
 
-      // 主角当前所在位置标记（水墨剑修小人/气旋）
       if (isCurrent) {
         const bob = Math.sin(this.time * 4) * 3;
         ctx.save();

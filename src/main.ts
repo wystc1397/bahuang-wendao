@@ -14,11 +14,12 @@ import {
 } from './core/GameState';
 import { SaveManager } from './core/SaveManager';
 import { ADVENTURE_EVENTS } from './data/events';
-import { MATERIALS, RARITY_LABEL, REALMS, SCHOOL_LABEL } from './data/realms';
+import { MATERIALS, RARITY_LABEL, REALMS } from './data/realms';
 import { rollInnateTraits } from './data/traits';
 import { ElementSchool, InnateTrait, MapNode, SaveData } from './types/game';
 import {
   openAdventureModal,
+  openAlchemyModal,
   openBreakthroughModal,
   openCharacterModal,
   openSettingsModal,
@@ -34,6 +35,13 @@ let mapView: WorldMapView | null = null;
 let combatEngine: CombatEngine | null = null;
 let selectedNode: MapNode | null = null;
 
+// 注册离线缓存 Service Worker（支持 iPhone PWA 断网启动）
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
 function cleanupViews(): void {
   if (mapView) {
     mapView.destroy();
@@ -46,7 +54,7 @@ function cleanupViews(): void {
 }
 
 // ==========================================
-// 1. 标题与创角抽先天气运界面
+// 1. 标题与创角抽先天气运界面（六大流派）
 // ==========================================
 function renderTitleScreen(): void {
   cleanupViews();
@@ -54,6 +62,15 @@ function renderTitleScreen(): void {
   let chosenSchool: ElementSchool = 'sword';
   let rolledTraits: InnateTrait[] = rollInnateTraits();
   let daoName = '青云散人';
+
+  const schools: { id: ElementSchool; label: string }[] = [
+    { id: 'sword', label: '剑修·飞剑' },
+    { id: 'fire', label: '火修·灼烧' },
+    { id: 'thunder', label: '雷修·暴击' },
+    { id: 'blade', label: '刀修·吸血' },
+    { id: 'wind', label: '风修·龙卷' },
+    { id: 'wood', label: '木修·召唤' },
+  ];
 
   const draw = () => {
     const slotsHtml = slots
@@ -88,6 +105,13 @@ function renderTitleScreen(): void {
       )
       .join('');
 
+    const schoolBtns = schools
+      .map(
+        (sc) =>
+          `<button class="ink-btn ${chosenSchool === sc.id ? 'primary' : ''}" style="padding:5px 9px;font-size:12px;" data-school="${sc.id}">${sc.label}</button>`
+      )
+      .join('');
+
     app.innerHTML = `
       <div class="screen title-screen">
         <div class="title-layout">
@@ -97,11 +121,11 @@ function renderTitleScreen(): void {
                 <div class="seal-badge" style="margin:0;width:48px;height:48px;font-size:26px;">道</div>
                 <div>
                   <h1>八荒问道</h1>
-                  <div class="sub">水墨横屏单机修仙 · 阶段一</div>
+                  <div class="sub">水墨横屏修仙 · 全十境/六流派</div>
                 </div>
               </div>
-              <p style="font-size:12px;color:var(--ink-soft);line-height:1.55;margin:10px 0;">
-                左手摇杆走位，右手挥剑御雷。从炼气起步，斩山海妖兽，逆天改命！
+              <p style="font-size:12px;color:var(--ink-soft);line-height:1.5;margin:8px 0;">
+                从炼气一路登仙！含功法参悟洗炼、炼丹炉、本命法宝与八大山海神兽。
               </p>
             </div>
             <div style="display:flex;flex-direction:column;gap:6px;">
@@ -118,11 +142,9 @@ function renderTitleScreen(): void {
                 <button class="ink-btn" id="btn-reroll">重掷气运</button>
               </div>
 
-              <div class="form-row" style="margin-bottom:6px;">
-                <span style="font-size:13px;font-weight:700;">初始流派</span>
-                <button class="ink-btn ${chosenSchool === 'sword' ? 'primary' : ''}" data-school="sword">剑修 · 高频飞剑</button>
-                <button class="ink-btn ${chosenSchool === 'fire' ? 'primary' : ''}" data-school="fire">火修 · 灼烧爆燃</button>
-                <button class="ink-btn ${chosenSchool === 'thunder' ? 'primary' : ''}" data-school="thunder">雷修 · 连锁暴击</button>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;">
+                <span style="font-size:12px;font-weight:700;">初始流派</span>
+                ${schoolBtns}
               </div>
 
               <div style="font-size:12px;color:var(--ink-soft);">先天气运（可无限重掷，寻得红紫神命）：</div>
@@ -130,8 +152,8 @@ function renderTitleScreen(): void {
             </div>
 
             <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-              <span style="font-size:11px;color:var(--ink-soft);">提示：iPhone Safari 可点「分享 → 添加到主屏幕」全屏离线玩</span>
-              <button class="ink-btn primary" id="btn-start" style="padding:10px 22px;font-size:15px;">踏入仙途</button>
+              <span style="font-size:11px;color:var(--ink-soft);">已支持 PWA 离线缓存，添加到主屏幕断网可玩</span>
+              <button class="ink-btn primary" id="btn-start" style="padding:9px 22px;font-size:15px;">踏入仙途</button>
             </div>
           </div>
         </div>
@@ -196,7 +218,7 @@ function renderTitleScreen(): void {
 }
 
 // ==========================================
-// 2. 永宁州水墨大地图界面
+// 2. 三州水墨大地图界面
 // ==========================================
 function renderWorldScreen(): void {
   if (!currentSave) return renderTitleScreen();
@@ -221,7 +243,9 @@ function renderWorldScreen(): void {
       <div class="hud-bottom">
         <div class="hud-actions">
           <button class="ink-btn" id="btn-char">人物</button>
-          <button class="ink-btn" id="btn-skills">功法</button>
+          <button class="ink-btn" id="btn-skills">功法参悟</button>
+          <button class="ink-btn" id="btn-artifact">法宝</button>
+          <button class="ink-btn jade" id="btn-alchemy">炼丹炉</button>
           <button class="ink-btn" id="btn-bag">储物戒</button>
           <button class="ink-btn primary" id="btn-breakthrough">突破</button>
           <button class="ink-btn ghost" id="btn-center">定位</button>
@@ -248,10 +272,11 @@ function renderWorldScreen(): void {
     const pHud = document.getElementById('world-player-hud');
     if (pHud) {
       pHud.innerHTML = `
-        <div style="display:flex;align-items:center;gap:8px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <b style="font-size:14px;">${s.name}</b>
           <span class="tag-pill">${getRealmDisplayName(s)}</span>
           <span style="font-size:12px;color:var(--gold);font-weight:700;">灵石 ${s.gold}</span>
+          ${s.equippedArtifact ? `<span class="tag-pill rarity-${s.equippedArtifact.rarity}">${s.equippedArtifact.name}</span>` : ''}
         </div>
         <div class="bar-wrap">
           <span>体</span>
@@ -273,7 +298,7 @@ function renderWorldScreen(): void {
     if (tHud) {
       tHud.innerHTML = `
         <div style="font-size:13px;font-weight:700;">${s.year} 年 ${s.month} 月 ${s.day} 日</div>
-        <div style="font-size:11px;color:var(--ink-soft);">${s.monthlyBuff?.name || '永宁州 · 晴'}</div>
+        <div style="font-size:11px;color:var(--ink-soft);">${s.monthlyBuff?.name || '八荒 · 晴'}</div>
       `;
     }
 
@@ -288,14 +313,14 @@ function renderWorldScreen(): void {
       const curNode = s.mapNodes.find((n) => n.id === s.currentNodeId) || s.mapNodes[0];
       const isHere = selectedNode.id === curNode.id;
       const dist = Math.hypot(selectedNode.x - curNode.x, selectedNode.y - curNode.y);
-      const travelDays = Math.max(1, Math.round(dist / 120));
+      const travelDays = Math.max(1, Math.min(15, Math.round(dist / 130)));
       const realmLabel = REALMS[selectedNode.realmLevel]?.name || '炼气';
 
       let actionBtn = '';
       if (!isHere) {
         actionBtn = `<button class="ink-btn primary" data-travel>御剑前往（耗时 ${travelDays} 日）</button>`;
       } else if (selectedNode.type === 'town') {
-        actionBtn = `<button class="ink-btn primary" data-enter-town>进入${selectedNode.name}（坊市/琅琊阁/客栈）</button>`;
+        actionBtn = `<button class="ink-btn primary" data-enter-town>进入${selectedNode.name}（坊市/宝阁/客栈）</button>`;
       } else if (selectedNode.type === 'spirit_vein') {
         actionBtn = `<button class="ink-btn jade" data-cultivate>灵脉打坐修炼（耗时 8 日）</button>`;
       } else if (selectedNode.type === 'beast_lair') {
@@ -336,7 +361,7 @@ function renderWorldScreen(): void {
       insp.querySelector('[data-cultivate]')?.addEventListener('click', () => {
         if (!selectedNode) return;
         AudioEngine.playClick();
-        const base = (95 + selectedNode.realmLevel * 120) * (1 + stats.comprehension * 0.008);
+        const base = 95 * Math.pow(2.1, selectedNode.realmLevel) * (1 + stats.comprehension * 0.008);
         const gained = gainExp(s, base);
         s.hpRatio = Math.min(1, s.hpRatio + 0.35);
         s.mpRatio = Math.min(1, s.mpRatio + 0.5);
@@ -391,6 +416,14 @@ function renderWorldScreen(): void {
   document.getElementById('btn-skills')?.addEventListener('click', () => {
     AudioEngine.playClick();
     openCharacterModal(save, refreshWorldHud, 'skills');
+  });
+  document.getElementById('btn-artifact')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openCharacterModal(save, refreshWorldHud, 'artifact');
+  });
+  document.getElementById('btn-alchemy')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openAlchemyModal(save, refreshWorldHud);
   });
   document.getElementById('btn-bag')?.addEventListener('click', () => {
     AudioEngine.playClick();
@@ -562,7 +595,6 @@ function startCombat(config: CombatConfig): void {
     );
     SaveManager.save(save);
 
-    // 弹出结算面板
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
     backdrop.innerHTML = `
@@ -572,7 +604,7 @@ function startCombat(config: CombatConfig): void {
         </div>
         <div class="modal-body">
           <p style="font-size:14px;margin-top:0;">
-            ${res.victory ? '道友剑气纵横，此间妖邪已悉数伏诛！' : '敌势凶猛，你施展保命身法撤回大地图，建议前往客栈休整。'}
+            ${res.victory ? '道友仙法纵横，此间妖邪已悉数伏诛！' : '敌势凶猛，你施展保命身法撤回大地图，建议前往客栈休整。'}
           </p>
           <div class="stat-strip" style="margin-bottom:10px;">
             <span>修为 <b>+${expActual}</b></span>
@@ -580,7 +612,7 @@ function startCombat(config: CombatConfig): void {
           </div>
           ${
             matLines.length > 0
-              ? `<p style="font-size:13px;color:var(--jade);font-weight:700;">天材地宝掉落：${matLines.join('、')}</p>`
+              ? `<p style="font-size:13px;color:var(--jade);font-weight:700;">天材地宝/灵草掉落：${matLines.join('、')}</p>`
               : ''
           }
           ${
@@ -590,7 +622,7 @@ function startCombat(config: CombatConfig): void {
           }
           ${monthMsg ? `<p style="font-size:12px;color:var(--ink-soft);">${monthMsg}</p>` : ''}
           <div style="text-align:right;margin-top:12px;">
-            <button class="ink-btn primary" id="btn-combat-back">返回永宁州大地图</button>
+            <button class="ink-btn primary" id="btn-combat-back">返回八荒大地图</button>
           </div>
         </div>
       </div>
@@ -605,7 +637,6 @@ function startCombat(config: CombatConfig): void {
 
   combatEngine = new CombatEngine(canvas, save, config, onHudUpdate, onFinish);
 
-  // 绑定触控按键
   const btnAtk = document.getElementById('btn-attack')!;
   btnAtk.addEventListener('pointerdown', (e) => {
     e.preventDefault();
@@ -653,5 +684,4 @@ function startCombat(config: CombatConfig): void {
   });
 }
 
-// 启动
 renderTitleScreen();

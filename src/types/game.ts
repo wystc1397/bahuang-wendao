@@ -1,8 +1,16 @@
 export type Rarity = 'white' | 'green' | 'blue' | 'purple' | 'orange' | 'red';
 
-export type ElementSchool = 'sword' | 'fire' | 'thunder';
+export type ElementSchool = 'sword' | 'fire' | 'thunder' | 'blade' | 'wind' | 'wood';
 
-export type SkillSlot = 'attack' | 'special' | 'motion' | 'ultimate' | 'mind_hp' | 'mind_mp' | 'mind_atk' | 'mind_def';
+export type SkillSlot =
+  | 'attack'
+  | 'special'
+  | 'motion'
+  | 'ultimate'
+  | 'mind_hp'
+  | 'mind_mp'
+  | 'mind_atk'
+  | 'mind_def';
 
 export interface InnateTrait {
   id: string;
@@ -21,6 +29,9 @@ export interface InnateTrait {
     swordApt?: number;
     fireApt?: number;
     thunderApt?: number;
+    bladeApt?: number;
+    windApt?: number;
+    woodApt?: number;
     expPct?: number;
     cdReducePct?: number;
     startGold?: number;
@@ -46,6 +57,7 @@ export interface SkillAffix {
   mpBonus?: number;
   atkBonus?: number;
   defBonus?: number;
+  lifestealPct?: number;
 }
 
 export interface SkillItem {
@@ -55,20 +67,42 @@ export interface SkillItem {
   school: ElementSchool;
   slot: SkillSlot;
   rarity: Rarity;
-  realmReq: number; // 0=炼气, 1=筑基, 2=结晶, 3=金丹
+  realmReq: number; // 0=炼气 .. 9=登仙
   desc: string;
-  baseDamage: number; // 倍率或数值
-  cooldown: number; // 秒
+  baseDamage: number;
+  cooldown: number;
   mpCost: number;
   affixes: SkillAffix[];
   price: number;
+  refineCount?: number;
+}
+
+export interface ArtifactItem {
+  id: string;
+  name: string;
+  rarity: Rarity;
+  level: number;
+  desc: string;
+  effectType: 'shield' | 'turret' | 'crit_beam' | 'sword_halo';
+  price: number;
+}
+
+export interface AlchemyRecipe {
+  id: string;
+  name: string;
+  outputMaterialId: string;
+  outputCount: number;
+  goldCost: number;
+  realmReq: number;
+  ingredients: { id: string; count: number }[];
+  desc: string;
 }
 
 export interface MaterialItem {
   id: string;
   name: string;
   rarity: Rarity;
-  category: 'breakthrough' | 'pill' | 'treasure';
+  category: 'breakthrough' | 'pill' | 'herb' | 'treasure';
   desc: string;
   price: number;
   effect?: {
@@ -87,7 +121,7 @@ export interface RealmDef {
   index: number; // 0..9
   name: string;
   subNames: [string, string, string];
-  maxExp: [number, number, number]; // 前/中/后期所需修为
+  maxExp: [number, number, number];
   baseHp: number;
   baseMp: number;
   baseAtk: number;
@@ -95,7 +129,7 @@ export interface RealmDef {
   breakthroughCost?: {
     materialId: string;
     count: number;
-    altMaterialId?: string; // 天道额外材料
+    altMaterialId?: string;
     bossId: string;
   };
   implemented: boolean;
@@ -107,9 +141,9 @@ export interface MapNode {
   id: string;
   name: string;
   type: MapNodeType;
-  x: number; // 世界坐标 0..1600
-  y: number; // 世界坐标 0..1000
-  realmLevel: number; // 0..3
+  x: number;
+  y: number;
+  realmLevel: number; // 0..9
   discovered: boolean;
   cleared?: boolean;
   bossId?: string;
@@ -129,10 +163,22 @@ export interface MonsterTemplate {
   radius: number;
   color: string;
   accentColor: string;
-  behavior: 'chaser' | 'ranged' | 'charger' | 'boss_wuluo' | 'boss_dangkang' | 'boss_shanhui';
+  behavior:
+    | 'chaser'
+    | 'ranged'
+    | 'charger'
+    | 'boss_wuluo'
+    | 'boss_dangkang'
+    | 'boss_shanhui'
+    | 'boss_jiuwei'
+    | 'boss_gouchen'
+    | 'boss_luwu'
+    | 'boss_kunpeng'
+    | 'boss_yinglong';
   expReward: number;
   goldReward: number;
   dropMaterialId?: string;
+  dropHerbId?: string;
 }
 
 export interface AdventureChoice {
@@ -142,7 +188,7 @@ export interface AdventureChoice {
     minLuck?: number;
     minComprehension?: number;
   };
-  outcome: 'reward_good' | 'reward_skill' | 'reward_material' | 'combat' | 'heal' | 'risk';
+  outcome: 'reward_good' | 'reward_skill' | 'reward_material' | 'reward_artifact' | 'combat' | 'heal' | 'risk';
   resultText: string;
   goldDelta?: number;
   expDelta?: number;
@@ -161,6 +207,7 @@ export interface ShopStock {
   monthRefreshed: number;
   skills: SkillItem[];
   materials: { id: string; count: number; price: number }[];
+  artifacts?: ArtifactItem[];
 }
 
 export interface PlayerStats {
@@ -170,7 +217,7 @@ export interface PlayerStats {
   mp: number;
   atk: number;
   def: number;
-  crit: number; // 0..100
+  crit: number;
   moveSpeed: number;
   comprehension: number;
   luck: number;
@@ -187,13 +234,14 @@ export interface SaveData {
   year: number;
   month: number;
   day: number;
-  realmIndex: number; // 0=炼气, 1=筑基, 2=结晶, 3=金丹
-  subStage: number; // 0=前期, 1=中期, 2=后期
+  realmIndex: number; // 0..9 全十境
+  subStage: number; // 0..2
   exp: number;
-  gold: number; // 灵石
-  breakthroughBonusPct: number; // 天道/地道/一品金丹累计加成
+  gold: number;
+  daoEssence?: number; // 参悟道韵（分解功法或奇遇获得）
+  breakthroughBonusPct: number;
   innateTraits: InnateTrait[];
-  destinies: string[]; // DestinyTrait id list
+  destinies: string[];
   baseAptitude: Record<ElementSchool, number>;
   baseComprehension: number;
   baseLuck: number;
@@ -201,6 +249,8 @@ export interface SaveData {
   mpRatio: number;
   equipped: Partial<Record<SkillSlot, SkillItem>>;
   skillBag: SkillItem[];
+  equippedArtifact?: ArtifactItem;
+  artifactBag?: ArtifactItem[];
   materials: InventoryMaterial[];
   mapNodes: MapNode[];
   currentNodeId: string;

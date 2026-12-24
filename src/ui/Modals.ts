@@ -11,8 +11,15 @@ import {
   getRealmDisplayName,
 } from '../core/GameState';
 import { SaveManager } from '../core/SaveManager';
-import { MATERIALS, RARITY_LABEL, REALMS, SCHOOL_LABEL } from '../data/realms';
-import { rollRandomSkill } from '../data/skills';
+import {
+  ALCHEMY_RECIPES,
+  ARTIFACT_TEMPLATES,
+  MATERIALS,
+  RARITY_LABEL,
+  REALMS,
+  SCHOOL_LABEL,
+} from '../data/realms';
+import { refineSkillItem, rollRandomSkill } from '../data/skills';
 import { DESTINY_TRAITS, rollDestinies } from '../data/traits';
 import { AdventureEvent, SaveData, SkillItem, SkillSlot } from '../types/game';
 import { showToast } from './Toast';
@@ -53,7 +60,11 @@ function createModal(title: string, onClose: () => void): { backdrop: HTMLDivEle
   return { backdrop, body: backdrop.querySelector('.modal-body') as HTMLDivElement };
 }
 
-function renderSkillCardHtml(sk: SkillItem, actionLabel: string, btnAttr: string, extraText = ''): string {
+function renderSkillCardHtml(
+  sk: SkillItem,
+  actionButtonsHtml: string,
+  extraText = ''
+): string {
   const affixes = sk.affixes.map((a) => `<div class="i-affix">· ${a.label}</div>`).join('');
   const reqName = REALMS[sk.realmReq]?.name || '炼气';
   return `
@@ -69,27 +80,36 @@ function renderSkillCardHtml(sk: SkillItem, actionLabel: string, btnAttr: string
         <div class="i-desc">${sk.desc}</div>
         ${affixes}
       </div>
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap;">
         <span style="font-size:11px;color:var(--ink-soft);">${extraText}</span>
-        <button class="ink-btn primary" ${btnAttr}>${actionLabel}</button>
+        <div style="display:flex;gap:5px;">${actionButtonsHtml}</div>
       </div>
     </div>
   `;
 }
 
-// 1. 角色属性、功法与背包面板
-export function openCharacterModal(save: SaveData, onRefresh: () => void, initialTab: 'stats' | 'skills' | 'bag' = 'stats'): void {
+// 1. 角色属性、功法参悟、本命法宝与储物戒面板
+export function openCharacterModal(
+  save: SaveData,
+  onRefresh: () => void,
+  initialTab: 'stats' | 'skills' | 'artifact' | 'bag' = 'stats'
+): void {
   const { body } = createModal(`道友 · ${save.name}`, onRefresh);
   let tab = initialTab;
 
   const render = () => {
     const stats = computePlayerStats(save);
     const maxExp = getCurrentMaxExp(save);
+    const daoEssence = save.daoEssence || 0;
     const tabsHtml = `
-      <div class="tabs">
-        <button class="tab-btn ${tab === 'stats' ? 'active' : ''}" data-tab="stats">修为与气运</button>
-        <button class="tab-btn ${tab === 'skills' ? 'active' : ''}" data-tab="skills">功法搭配 (${save.skillBag.length})</button>
-        <button class="tab-btn ${tab === 'bag' ? 'active' : ''}" data-tab="bag">储物戒 (${save.materials.length})</button>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;border-bottom:1px solid var(--ink-faint);padding-bottom:8px;">
+        <div class="tabs" style="margin:0;border:none;padding:0;">
+          <button class="tab-btn ${tab === 'stats' ? 'active' : ''}" data-tab="stats">修为气运</button>
+          <button class="tab-btn ${tab === 'skills' ? 'active' : ''}" data-tab="skills">功法参悟 (${save.skillBag.length})</button>
+          <button class="tab-btn ${tab === 'artifact' ? 'active' : ''}" data-tab="artifact">本命法宝</button>
+          <button class="tab-btn ${tab === 'bag' ? 'active' : ''}" data-tab="bag">储物戒 (${save.materials.length})</button>
+        </div>
+        <div class="tag-pill">道韵：<b>${daoEssence}</b></div>
       </div>
     `;
 
@@ -127,7 +147,7 @@ export function openCharacterModal(save: SaveData, onRefresh: () => void, initia
           <span><b>冷却缩减</b>：${stats.cdReducePct}%</span>
           <span><b>悟性</b>：${stats.comprehension}</span>
           <span><b>幸运</b>：${stats.luck}</span>
-          <span><b>剑/火/雷资质</b>：${stats.aptitude.sword} / ${stats.aptitude.fire} / ${stats.aptitude.thunder}</span>
+          <span><b>六道资质（剑/火/雷/刀/风/木）</b>：${stats.aptitude.sword}/${stats.aptitude.fire}/${stats.aptitude.thunder}/${stats.aptitude.blade}/${stats.aptitude.wind}/${stats.aptitude.wood}</span>
         </div>
         <h4 style="margin:6px 0;">先天气运</h4>
         <div class="trait-grid">${traitHtml}</div>
@@ -151,42 +171,75 @@ export function openCharacterModal(save: SaveData, onRefresh: () => void, initia
           if (!sk) {
             return `<div class="item-card"><div class="i-head"><span>${SLOT_NAME[slot]}</span><span style="color:var(--ink-soft);">未装备</span></div><div class="i-desc">可在琅琊阁购买或斩杀妖兽获取。</div></div>`;
           }
-          return `
-            <div class="item-card rarity-${sk.rarity}">
-              <div>
-                <div class="i-head">
-                  <span class="rarity-${sk.rarity}">${sk.name}</span>
-                  <span class="tag-pill">${SLOT_NAME[slot]}</span>
-                </div>
-                <div class="i-desc">${SCHOOL_LABEL[sk.school]} · ${RARITY_LABEL[sk.rarity]}</div>
-                ${sk.affixes.map((a) => `<div class="i-affix">· ${a.label}</div>`).join('')}
-              </div>
-            </div>
-          `;
+          const refineCost = 40 + (sk.refineCount || 0) * 20;
+          return renderSkillCardHtml(
+            sk,
+            `<button class="ink-btn jade" data-refine-eq="${slot}" ${daoEssence < refineCost ? 'disabled' : ''}>参悟洗炼 (${refineCost}道韵)</button>`,
+            `已参悟 ${sk.refineCount || 0} 次`
+          );
         })
         .join('');
 
       const bagHtml =
         save.skillBag.length === 0
-          ? `<div style="font-size:12px;color:var(--ink-soft);">功法秘籍背包为空，前往城镇琅琊阁或秘境获取吧。</div>`
+          ? `<div style="font-size:12px;color:var(--ink-soft);">秘籍行囊为空，前往琅琊阁或秘境获取。多余功法可分解为「道韵」用于参悟洗炼！</div>`
           : save.skillBag
-              .map((sk) =>
-                renderSkillCardHtml(
-                  sk,
-                  sk.realmReq > save.realmIndex ? '境界不足' : '装备',
-                  `data-equip="${sk.uid}" ${sk.realmReq > save.realmIndex ? 'disabled' : ''}`,
-                  `售卖可得 ${Math.round(sk.price * 0.4)} 灵石`
-                )
-              )
+              .map((sk) => {
+                const salvageVal = Math.max(25, Math.round(sk.price * 0.25));
+                const btns = `
+                  <button class="ink-btn ghost" data-salvage="${sk.uid}">分解(+${salvageVal}道韵)</button>
+                  <button class="ink-btn primary" data-equip="${sk.uid}" ${
+                  sk.realmReq > save.realmIndex ? 'disabled' : ''
+                }>${sk.realmReq > save.realmIndex ? '境界不足' : '装备'}</button>
+                `;
+                return renderSkillCardHtml(sk, btns);
+              })
               .join('');
 
       body.innerHTML = `
         ${tabsHtml}
-        <h4 style="margin:0 0 8px;">当前已参悟装备</h4>
+        <h4 style="margin:0 0 8px;">当前已装备功法（消耗道韵可洗炼词条并有概率升品！）</h4>
         <div class="list-grid" style="margin-bottom:14px;">${eqHtml}</div>
-        <h4 style="margin:0 0 8px;">秘籍行囊（点击装备替换）</h4>
+        <h4 style="margin:0 0 8px;">秘籍行囊</h4>
         <div class="list-grid">${bagHtml}</div>
       `;
+
+      body.querySelectorAll('[data-refine-eq]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const slot = btn.getAttribute('data-refine-eq') as SkillSlot;
+          const sk = save.equipped[slot];
+          if (!sk) return;
+          const cost = 40 + (sk.refineCount || 0) * 20;
+          if ((save.daoEssence || 0) < cost) return;
+          save.daoEssence = (save.daoEssence || 0) - cost;
+          const res = refineSkillItem(sk, stats.comprehension);
+          AudioEngine.playBreakthrough();
+          SaveManager.save(save);
+          showToast(
+            res.upgraded
+              ? `顿悟天机！【${sk.name}】进阶至【${RARITY_LABEL[sk.rarity]}】且词条焕然一新！`
+              : `参悟完成，【${sk.name}】词条已重铸！`,
+            3000
+          );
+          render();
+        });
+      });
+
+      body.querySelectorAll('[data-salvage]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const uid = btn.getAttribute('data-salvage')!;
+          const idx = save.skillBag.findIndex((x) => x.uid === uid);
+          if (idx < 0) return;
+          const sk = save.skillBag[idx];
+          const val = Math.max(25, Math.round(sk.price * 0.25));
+          save.skillBag.splice(idx, 1);
+          save.daoEssence = (save.daoEssence || 0) + val;
+          AudioEngine.playClick();
+          SaveManager.save(save);
+          showToast(`分解【${sk.name}】，获得 ${val} 道韵`);
+          render();
+        });
+      });
 
       body.querySelectorAll('[data-equip]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -205,6 +258,69 @@ export function openCharacterModal(save: SaveData, onRefresh: () => void, initia
           render();
         });
       });
+    } else if (tab === 'artifact') {
+      const eq = save.equippedArtifact;
+      const upCost = eq ? 280 * (eq.level || 1) : 0;
+      const eqHtml = eq
+        ? `
+          <div class="item-card rarity-${eq.rarity}" style="margin-bottom:12px;">
+            <div class="i-head">
+              <span class="rarity-${eq.rarity}">【${RARITY_LABEL[eq.rarity]}】${eq.name} · Lv.${eq.level}</span>
+              <span class="tag-pill">已祭炼装备</span>
+            </div>
+            <div class="i-desc">${eq.desc}</div>
+            <div class="i-affix">当前强化增益：全攻/体力 +${(eq.level - 1) * 5}%，法宝威能 +${(eq.level - 1) * 22}%</div>
+            <div style="text-align:right;margin-top:6px;">
+              <button class="ink-btn jade" data-upgrade-art ${save.gold < upCost ? 'disabled' : ''}>祭炼强化 (${upCost} 灵石)</button>
+            </div>
+          </div>
+        `
+        : `<p style="font-size:13px;color:var(--ink-soft);">尚未装备本命法宝，可前往城镇「宝阁」购买或在奇遇中寻得。</p>`;
+
+      const bag = save.artifactBag || [];
+      const bagHtml =
+        bag.length === 0
+          ? `<div style="font-size:12px;color:var(--ink-soft);">行囊中暂无其他法宝。</div>`
+          : bag
+              .map(
+                (a, i) => `
+              <div class="item-card rarity-${a.rarity}">
+                <div>
+                  <div class="i-head"><span class="rarity-${a.rarity}">${a.name} · Lv.${a.level}</span><span class="tag-pill">${RARITY_LABEL[a.rarity]}</span></div>
+                  <div class="i-desc" style="margin-top:4px;">${a.desc}</div>
+                </div>
+                <button class="ink-btn primary" data-equip-art="${i}">祭炼装备</button>
+              </div>`
+              )
+              .join('');
+
+      body.innerHTML = `${tabsHtml}<h4 style="margin:0 0 8px;">当前本命法宝</h4>${eqHtml}<h4 style="margin:8px 0;">行囊法宝</h4><div class="list-grid">${bagHtml}</div>`;
+
+      body.querySelector('[data-upgrade-art]')?.addEventListener('click', () => {
+        if (!save.equippedArtifact || save.gold < upCost) return;
+        save.gold -= upCost;
+        save.equippedArtifact.level = (save.equippedArtifact.level || 1) + 1;
+        AudioEngine.playBreakthrough();
+        SaveManager.save(save);
+        showToast(`【${save.equippedArtifact.name}】祭炼至 Lv.${save.equippedArtifact.level}！`);
+        render();
+      });
+
+      body.querySelectorAll('[data-equip-art]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-equip-art'));
+          const next = save.artifactBag?.[idx];
+          if (!next) return;
+          const old = save.equippedArtifact;
+          save.equippedArtifact = next;
+          save.artifactBag!.splice(idx, 1);
+          if (old) save.artifactBag!.unshift(old);
+          AudioEngine.playClick();
+          SaveManager.save(save);
+          showToast(`已装备本命法宝【${next.name}】！`);
+          render();
+        });
+      });
     } else {
       const matHtml =
         save.materials.length === 0
@@ -213,7 +329,7 @@ export function openCharacterModal(save: SaveData, onRefresh: () => void, initia
               .map((entry) => {
                 const m = MATERIALS[entry.id];
                 if (!m) return '';
-                const canUse = m.id === 'pill_exp_1' || m.id === 'pill_hp_1' || m.id === 'pill_mp_1';
+                const canUse = Boolean(m.effect);
                 return `
                   <div class="item-card rarity-${m.rarity}">
                     <div>
@@ -226,7 +342,7 @@ export function openCharacterModal(save: SaveData, onRefresh: () => void, initia
                     ${
                       canUse
                         ? `<button class="ink-btn jade" data-use-mat="${m.id}">服用</button>`
-                        : `<span style="font-size:11px;color:var(--ink-soft);">突破/珍稀材料</span>`
+                        : `<span style="font-size:11px;color:var(--ink-soft);">${m.category === 'herb' ? '炼丹灵草' : '突破奇珍'}</span>`
                     }
                   </div>
                 `;
@@ -271,18 +387,99 @@ export function openCharacterModal(save: SaveData, onRefresh: () => void, initia
   render();
 }
 
-// 2. 城镇弹窗（坊市 / 琅琊阁 / 客栈）
+// 2. 炼丹炉弹窗（阶段 2 新增）
+export function openAlchemyModal(save: SaveData, onRefresh: () => void): void {
+  const { body } = createModal('太上炼丹炉', onRefresh);
+
+  const render = () => {
+    const stats = computePlayerStats(save);
+    const critChance = Math.min(50, Math.round(12 + stats.luck * 0.25 + stats.comprehension * 0.15));
+    const cards = ALCHEMY_RECIPES.map((rec) => {
+      const outMat = MATERIALS[rec.outputMaterialId];
+      const ingLines = rec.ingredients
+        .map((ing) => {
+          const own = getMaterialCount(save, ing.id);
+          const ok = own >= ing.count;
+          return `<span style="color:${ok ? 'var(--jade)' : 'var(--vermilion)'};">${MATERIALS[ing.id]?.name} ${own}/${ing.count}</span>`;
+        })
+        .join(' · ');
+      const enoughIng = rec.ingredients.every((ing) => getMaterialCount(save, ing.id) >= ing.count);
+      const enoughGold = save.gold >= rec.goldCost;
+      const enoughRealm = save.realmIndex >= rec.realmReq;
+      const canCraft = enoughIng && enoughGold && enoughRealm;
+
+      return `
+        <div class="item-card rarity-${outMat?.rarity || 'green'}">
+          <div>
+            <div class="i-head">
+              <span class="rarity-${outMat?.rarity || 'green'}">${rec.name}</span>
+              <span class="tag-pill">${REALMS[rec.realmReq]?.name}可炼</span>
+            </div>
+            <div class="i-desc" style="margin:4px 0;">${rec.desc}</div>
+            <div style="font-size:11px;margin-top:4px;">药材：${ingLines}</div>
+          </div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;">
+            <span style="font-size:11px;color:var(--ink-soft);">炉火费 ${rec.goldCost} 灵石</span>
+            <button class="ink-btn primary" data-craft="${rec.id}" ${canCraft ? '' : 'disabled'}>开炉炼丹</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    body.innerHTML = `
+      <div class="stat-strip" style="margin-bottom:10px;">
+        <span>灵石：<b>${save.gold}</b></span>
+        <span>青灵草：<b>${getMaterialCount(save, 'herb_qingling')}</b></span>
+        <span>赤焰朱果：<b>${getMaterialCount(save, 'herb_chiyan')}</b></span>
+        <span>星辰紫芝：<b>${getMaterialCount(save, 'herb_xingchen')}</b></span>
+        <span>极品双倍暴击率：<b>${critChance}%</b></span>
+      </div>
+      <div class="list-grid">${cards}</div>
+    `;
+
+    body.querySelectorAll('[data-craft]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute('data-craft')!;
+        const rec = ALCHEMY_RECIPES.find((r) => r.id === id);
+        if (!rec) return;
+        if (save.gold < rec.goldCost || save.realmIndex < rec.realmReq) return;
+        if (!rec.ingredients.every((ing) => getMaterialCount(save, ing.id) >= ing.count)) return;
+
+        save.gold -= rec.goldCost;
+        rec.ingredients.forEach((ing) => addMaterial(save, ing.id, -ing.count));
+        const isCrit = Math.random() * 100 < critChance;
+        const qty = rec.outputCount * (isCrit ? 2 : 1);
+        addMaterial(save, rec.outputMaterialId, qty);
+        AudioEngine.playBreakthrough();
+        addLog(save, `开炉炼制【${MATERIALS[rec.outputMaterialId]?.name}】×${qty}${isCrit ? '（丹成极品双倍！）' : ''}。`);
+        SaveManager.save(save);
+        showToast(
+          isCrit
+            ? `丹成异象！双倍产出【${MATERIALS[rec.outputMaterialId]?.name}】×${qty}！`
+            : `炼丹成功，获得【${MATERIALS[rec.outputMaterialId]?.name}】×${qty}`,
+          2800
+        );
+        render();
+      });
+    });
+  };
+
+  render();
+}
+
+// 3. 城镇弹窗（琅琊阁 / 坊市 / 宝阁 / 客栈）
 export function openTownModal(save: SaveData, townName: string, onRefresh: () => void): void {
   const { body } = createModal(`城镇 · ${townName}`, onRefresh);
-  let tab: 'market' | 'library' | 'inn' = 'library';
+  let tab: 'library' | 'market' | 'artifact' | 'inn' = 'library';
 
   const render = () => {
     const header = `
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
         <div class="tabs" style="margin:0;border:none;padding:0;">
-          <button class="tab-btn ${tab === 'library' ? 'active' : ''}" data-tab="library">琅琊阁（功法）</button>
-          <button class="tab-btn ${tab === 'market' ? 'active' : ''}" data-tab="market">坊市（丹药材料）</button>
-          <button class="tab-btn ${tab === 'inn' ? 'active' : ''}" data-tab="inn">客栈休整</button>
+          <button class="tab-btn ${tab === 'library' ? 'active' : ''}" data-tab="library">琅琊阁</button>
+          <button class="tab-btn ${tab === 'market' ? 'active' : ''}" data-tab="market">坊市</button>
+          <button class="tab-btn ${tab === 'artifact' ? 'active' : ''}" data-tab="artifact">宝阁(法宝)</button>
+          <button class="tab-btn ${tab === 'inn' ? 'active' : ''}" data-tab="inn">客栈</button>
         </div>
         <div class="tag-pill" style="font-size:13px;">灵石：<b>${save.gold}</b></div>
       </div>
@@ -293,9 +490,8 @@ export function openTownModal(save: SaveData, townName: string, onRefresh: () =>
         .map((sk) =>
           renderSkillCardHtml(
             sk,
-            `${sk.price} 灵石购买`,
-            `data-buy-skill="${sk.uid}" ${save.gold < sk.price ? 'disabled' : ''}`,
-            sk.realmReq > save.realmIndex ? '高阶秘籍（突破后可装）' : '立即可装备'
+            `<button class="ink-btn primary" data-buy-skill="${sk.uid}" ${save.gold < sk.price ? 'disabled' : ''}>${sk.price} 灵石</button>`,
+            sk.realmReq > save.realmIndex ? '高阶秘籍' : '立即可装'
           )
         )
         .join('');
@@ -352,13 +548,50 @@ export function openTownModal(save: SaveData, townName: string, onRefresh: () =>
           render();
         });
       });
+    } else if (tab === 'artifact') {
+      const arts = save.shop.artifacts || [];
+      const list = arts
+        .map(
+          (a, idx) => `
+          <div class="item-card rarity-${a.rarity}">
+            <div>
+              <div class="i-head">
+                <span class="rarity-${a.rarity}">【${RARITY_LABEL[a.rarity]}】${a.name}</span>
+              </div>
+              <div class="i-desc" style="margin-top:4px;">${a.desc}</div>
+            </div>
+            <button class="ink-btn primary" data-buy-art="${idx}" ${save.gold < a.price ? 'disabled' : ''}>${a.price} 灵石购入</button>
+          </div>`
+        )
+        .join('');
+      body.innerHTML = `${header}<div class="list-grid">${list || '<p>本月法宝已售罄，下月刷新。</p>'}</div>`;
+      body.querySelectorAll('[data-buy-art]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.getAttribute('data-buy-art'));
+          const art = save.shop.artifacts?.[idx];
+          if (!art || save.gold < art.price) return;
+          save.gold -= art.price;
+          if (!save.equippedArtifact) {
+            save.equippedArtifact = { ...art };
+            showToast(`购入并自动装备本命法宝【${art.name}】！`);
+          } else {
+            save.artifactBag = save.artifactBag || [];
+            save.artifactBag.unshift({ ...art });
+            showToast(`购入法宝【${art.name}】，已存入法宝行囊！`);
+          }
+          save.shop.artifacts!.splice(idx, 1);
+          AudioEngine.playBreakthrough();
+          SaveManager.save(save);
+          render();
+        });
+      });
     } else {
       body.innerHTML = `
         ${header}
         <div class="item-card" style="padding:16px;">
           <h3 style="margin:0 0 6px;">悦来客栈 · 灵气厢房</h3>
-          <p class="i-desc" style="font-size:13px;">花费 30 灵石休整 3 日，彻底恢复全部体力与灵力，抚平暗伤。</p>
-          <div style="display:flex;gap:10px;margin-top:10px;">
+          <p class="i-desc" style="font-size:13px;">花费 30 灵石休整 3 日，彻底恢复全部体力与灵力。</p>
+          <div style="display:flex;gap:10px;margin-top:10px;flex-wrap:wrap;">
             <button class="ink-btn jade" data-rest ${save.gold < 30 ? 'disabled' : ''}>休整 3 日（30 灵石）</button>
             <button class="ink-btn" data-skip-month>闭关等待至下月刷新</button>
           </div>
@@ -396,7 +629,7 @@ export function openTownModal(save: SaveData, townName: string, onRefresh: () =>
   render();
 }
 
-// 3. 奇遇弹窗
+// 4. 奇遇弹窗
 export function openAdventureModal(
   save: SaveData,
   event: AdventureEvent,
@@ -431,17 +664,18 @@ export function openAdventureModal(
           return;
         }
 
+        const realmScale = Math.pow(1.65, save.realmIndex);
         let extra = '';
         if (ch.goldDelta) {
           if (ch.goldDelta > 0) {
-            const g = gainGold(save, ch.goldDelta);
+            const g = gainGold(save, Math.round(ch.goldDelta * realmScale));
             extra += ` 灵石 +${g}`;
           } else {
             save.gold = Math.max(0, save.gold + ch.goldDelta);
           }
         }
         if (ch.expDelta) {
-          const e = gainExp(save, ch.expDelta);
+          const e = gainExp(save, Math.round(ch.expDelta * realmScale));
           extra += ` 修为 +${e}`;
         }
         if (ch.outcome === 'reward_skill') {
@@ -449,17 +683,23 @@ export function openAdventureModal(
           save.skillBag.unshift(sk);
           extra += ` 获得功法【${sk.name}】！`;
         } else if (ch.outcome === 'reward_material') {
-          const matId = Math.random() < 0.45 ? 'mat_heaven_dew' : 'pill_exp_1';
-          addMaterial(save, matId, 1);
-          extra += ` 获得【${MATERIALS[matId].name}】！`;
+          if (Math.random() < 0.22 && !save.equippedArtifact) {
+            const art = { ...ARTIFACT_TEMPLATES[0] };
+            save.equippedArtifact = art;
+            extra += ` 竟偶得本命法宝【${art.name}】！`;
+          } else {
+            const matId = Math.random() < 0.45 ? 'mat_heaven_dew' : 'herb_xingchen';
+            addMaterial(save, matId, 1);
+            extra += ` 获得【${MATERIALS[matId].name}】！`;
+          }
         } else if (ch.outcome === 'heal' && ch.hpDeltaPct) {
           save.hpRatio = Math.min(1, save.hpRatio + ch.hpDeltaPct);
           save.mpRatio = Math.min(1, save.mpRatio + ch.hpDeltaPct);
         } else if (ch.outcome === 'risk') {
           const luck = computePlayerStats(save).luck;
           if (Math.random() * 100 < 40 + luck * 0.6) {
-            const g = gainGold(save, 160);
-            const e = gainExp(save, 160);
+            const g = gainGold(save, Math.round(160 * realmScale));
+            const e = gainExp(save, Math.round(160 * realmScale));
             extra = ` 身法如风，成功采得灵芝！灵石 +${g}，修为 +${e}`;
           } else {
             save.hpRatio = Math.max(0.15, save.hpRatio - 0.22);
@@ -485,7 +725,7 @@ export function openAdventureModal(
   renderChoices();
 }
 
-// 4. 境界突破 & 逆天改命弹窗
+// 5. 全十境突破 & 逆天改命弹窗
 export function openBreakthroughModal(save: SaveData, onDone: () => void): void {
   const { backdrop, body } = createModal('闭关突破', onDone);
   const realm = REALMS[save.realmIndex];
@@ -495,12 +735,11 @@ export function openBreakthroughModal(save: SaveData, onDone: () => void): void 
 
   if (!isReady) {
     body.innerHTML = `
-      <p style="font-size:14px;">当前修为 <b>${save.exp} / ${maxExp}</b>，尚未达到【${getRealmDisplayName(save)}】圆满，请前往灵脉打坐或斩妖历练。</p>
+      <p style="font-size:14px;">当前修为 <b>${save.exp} / ${maxExp}</b>，尚未达到【${getRealmDisplayName(save)}】圆满，请前往灵脉打坐、炼丹服药或斩妖历练。</p>
     `;
     return;
   }
 
-  // 小境界直接突破
   if (!isMajor) {
     const nextName = realm.subNames[save.subStage + 1];
     body.innerHTML = `
@@ -522,11 +761,13 @@ export function openBreakthroughModal(save: SaveData, onDone: () => void): void 
     return;
   }
 
-  // 大境界突破
   const nextRealm = REALMS[save.realmIndex + 1];
-  if (!nextRealm || !nextRealm.implemented) {
+  if (!nextRealm) {
     body.innerHTML = `
-      <p style="font-size:14px;line-height:1.7;">道友已臻 <b>【金丹后期大圆满】</b>！阶段 1（永宁州篇）的最高境界已达成，后续阶段 2 将开放具灵、元婴直至登仙境。</p>
+      <p style="font-size:15px;line-height:1.7;color:var(--vermilion);font-weight:700;">
+        ✦ 恭喜道友证道【登仙大圆满】！✦
+      </p>
+      <p style="font-size:13px;">你已踏碎八荒虚空，俯瞰永宁、云陌、慕仙三州，成为一代无上仙帝！</p>
     `;
     return;
   }
@@ -548,6 +789,15 @@ export function openBreakthroughModal(save: SaveData, onDone: () => void): void 
     AudioEngine.playBreakthrough();
 
     const choices = rollDestinies(save.destinies);
+    if (choices.length === 0) {
+      addLog(save, `突破至【${qualityLabel}${nextRealm.name}境】！`);
+      SaveManager.save(save);
+      showToast(`恭喜突破至【${qualityLabel}${nextRealm.name}境】！`, 3400);
+      backdrop.remove();
+      onDone();
+      return;
+    }
+
     body.innerHTML = `
       <div style="text-align:center;margin-bottom:8px;">
         <h3 style="margin:0;color:var(--vermilion);">天劫已过 · 成就【${qualityLabel}${nextRealm.name}】！</h3>
@@ -621,7 +871,7 @@ export function openBreakthroughModal(save: SaveData, onDone: () => void): void 
   });
 }
 
-// 5. 纪事与存档设置弹窗
+// 6. 纪事与存档设置弹窗
 export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onImported: (next: SaveData) => void): void {
   const { backdrop, body } = createModal('仙途纪事 · 存档备份', () => {});
   const render = () => {

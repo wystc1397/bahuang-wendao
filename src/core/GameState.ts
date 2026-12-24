@@ -1,7 +1,8 @@
 import { MONTHLY_BUFFS } from '../data/events';
-import { MATERIALS, REALMS } from '../data/realms';
+import { ARTIFACT_TEMPLATES, MATERIALS, REALMS } from '../data/realms';
 import { createStarterLoadout, rollRandomSkill } from '../data/skills';
 import {
+  ArtifactItem,
   ElementSchool,
   InnateTrait,
   PlayerStats,
@@ -13,6 +14,29 @@ import {
 import { generateYongningMap } from '../world/MapGenerator';
 import { SaveManager } from './SaveManager';
 
+export function migrateSave(save: SaveData): SaveData {
+  // 兼容阶段 1 老存档：无痛补全六流派资质、道韵、法宝与三州大地图
+  save.version = 2;
+  if (!save.baseAptitude.blade) save.baseAptitude.blade = 16 + Math.floor(Math.random() * 14);
+  if (!save.baseAptitude.wind) save.baseAptitude.wind = 16 + Math.floor(Math.random() * 14);
+  if (!save.baseAptitude.wood) save.baseAptitude.wood = 16 + Math.floor(Math.random() * 14);
+  if (typeof save.daoEssence !== 'number') save.daoEssence = 120;
+  if (!save.artifactBag) save.artifactBag = [];
+
+  // 合并新增地图节点
+  const fullNodes = generateYongningMap();
+  const existingMap = new Map(save.mapNodes.map((n) => [n.id, n]));
+  save.mapNodes = fullNodes.map((fn) => {
+    const old = existingMap.get(fn.id);
+    return old ? { ...fn, cleared: old.cleared, discovered: old.discovered } : fn;
+  });
+
+  if (!save.shop.artifacts) {
+    save.shop.artifacts = rollShopArtifacts(save.realmIndex);
+  }
+  return save;
+}
+
 export function createNewSave(
   slotId: number,
   name: string,
@@ -23,15 +47,18 @@ export function createNewSave(
     sword: 15 + Math.floor(Math.random() * 14) + (school === 'sword' ? 18 : 0),
     fire: 15 + Math.floor(Math.random() * 14) + (school === 'fire' ? 18 : 0),
     thunder: 15 + Math.floor(Math.random() * 14) + (school === 'thunder' ? 18 : 0),
+    blade: 15 + Math.floor(Math.random() * 14) + (school === 'blade' ? 18 : 0),
+    wind: 15 + Math.floor(Math.random() * 14) + (school === 'wind' ? 18 : 0),
+    wood: 15 + Math.floor(Math.random() * 14) + (school === 'wood' ? 18 : 0),
   };
 
-  let startGold = 180;
+  let startGold = 200;
   traits.forEach((t) => {
     if (t.effects.startGold) startGold += t.effects.startGold;
   });
 
   const save: SaveData = {
-    version: 1,
+    version: 2,
     slotId,
     updatedAt: Date.now(),
     name: name.trim() || '青云散人',
@@ -42,6 +69,7 @@ export function createNewSave(
     subStage: 0,
     exp: 0,
     gold: startGold,
+    daoEssence: 150,
     breakthroughBonusPct: 0,
     innateTraits: traits,
     destinies: [],
@@ -52,10 +80,12 @@ export function createNewSave(
     mpRatio: 1,
     equipped: createStarterLoadout(school),
     skillBag: [],
+    artifactBag: [],
     materials: [
       { id: 'pill_hp_1', count: 5 },
       { id: 'pill_mp_1', count: 4 },
       { id: 'pill_exp_1', count: 1 },
+      { id: 'herb_qingling', count: 4 },
     ],
     mapNodes: generateYongningMap(),
     currentNodeId: 'town_xinyue',
@@ -67,28 +97,60 @@ export function createNewSave(
   return save;
 }
 
+function rollShopArtifacts(realmIndex: number): ArtifactItem[] {
+  const pool = ARTIFACT_TEMPLATES.filter((a) => {
+    if (a.rarity === 'red') return realmIndex >= 4;
+    if (a.rarity === 'orange') return realmIndex >= 2;
+    return true;
+  });
+  return pool.slice(0, 2).map((a) => ({ ...a }));
+}
+
 export function generateShopStock(realmIndex: number, monthKey: number): ShopStock {
   const skills: SkillItem[] = [];
   for (let i = 0; i < 6; i++) {
-    const req = Math.min(3, Math.max(0, realmIndex + (Math.random() < 0.25 ? 1 : 0)));
+    const req = Math.min(9, Math.max(0, realmIndex + (Math.random() < 0.25 ? 1 : 0)));
     skills.push(rollRandomSkill(req, 35));
   }
   const materials: { id: string; count: number; price: number }[] = [
-    { id: 'pill_hp_1', count: 12, price: MATERIALS.pill_hp_1.price },
-    { id: 'pill_mp_1', count: 12, price: MATERIALS.pill_mp_1.price },
-    { id: 'pill_exp_1', count: 5, price: MATERIALS.pill_exp_1.price },
+    { id: 'pill_hp_1', count: 15, price: MATERIALS.pill_hp_1.price },
+    { id: 'pill_mp_1', count: 15, price: MATERIALS.pill_mp_1.price },
+    { id: 'pill_exp_1', count: 6, price: MATERIALS.pill_exp_1.price },
+    { id: 'herb_qingling', count: 10, price: MATERIALS.herb_qingling.price },
+    { id: 'herb_chiyan', count: 6, price: MATERIALS.herb_chiyan.price },
     { id: 'mat_foundation_qi', count: 2, price: MATERIALS.mat_foundation_qi.price },
   ];
   if (realmIndex >= 1) {
     materials.push({ id: 'mat_crystal_core', count: 2, price: MATERIALS.mat_crystal_core.price });
+    materials.push({ id: 'herb_xingchen', count: 4, price: MATERIALS.herb_xingchen.price });
   }
   if (realmIndex >= 2) {
     materials.push({ id: 'mat_golden_lotus', count: 2, price: MATERIALS.mat_golden_lotus.price });
+    materials.push({ id: 'pill_exp_2', count: 3, price: MATERIALS.pill_exp_2.price });
   }
-  if (Math.random() < 0.65) {
+  if (realmIndex >= 3) {
+    materials.push({ id: 'mat_soul_crystal', count: 2, price: MATERIALS.mat_soul_crystal.price });
+  }
+  if (realmIndex >= 4) {
+    materials.push({ id: 'mat_nascent_fruit', count: 2, price: MATERIALS.mat_nascent_fruit.price });
+  }
+  if (realmIndex >= 5) {
+    materials.push({ id: 'mat_divine_soul', count: 2, price: MATERIALS.mat_divine_soul.price });
+    materials.push({ id: 'pill_exp_3', count: 2, price: MATERIALS.pill_exp_3.price });
+  }
+  if (realmIndex >= 6) {
+    materials.push({ id: 'mat_dao_tea', count: 2, price: MATERIALS.mat_dao_tea.price });
+  }
+  if (realmIndex >= 7) {
+    materials.push({ id: 'mat_feather_jade', count: 2, price: MATERIALS.mat_feather_jade.price });
+  }
+  if (realmIndex >= 8) {
+    materials.push({ id: 'mat_dragon_scale', count: 2, price: MATERIALS.mat_dragon_scale.price });
+  }
+  if (Math.random() < 0.7) {
     materials.push({ id: 'mat_heaven_dew', count: 1, price: MATERIALS.mat_heaven_dew.price });
   }
-  return { monthRefreshed: monthKey, skills, materials };
+  return { monthRefreshed: monthKey, skills, materials, artifacts: rollShopArtifacts(realmIndex) };
 }
 
 export function computePlayerStats(save: SaveData): PlayerStats {
@@ -107,7 +169,14 @@ export function computePlayerStats(save: SaveData): PlayerStats {
   let cdReducePct = 0;
   let expPct = 0;
 
-  const aptitude: Record<ElementSchool, number> = { ...save.baseAptitude };
+  const aptitude: Record<ElementSchool, number> = {
+    sword: save.baseAptitude.sword || 18,
+    fire: save.baseAptitude.fire || 18,
+    thunder: save.baseAptitude.thunder || 18,
+    blade: save.baseAptitude.blade || 18,
+    wind: save.baseAptitude.wind || 18,
+    wood: save.baseAptitude.wood || 18,
+  };
 
   let hpPct = 0;
   let mpPct = 0;
@@ -128,6 +197,9 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     if (e.swordApt) aptitude.sword += e.swordApt;
     if (e.fireApt) aptitude.fire += e.fireApt;
     if (e.thunderApt) aptitude.thunder += e.thunderApt;
+    if (e.bladeApt) aptitude.blade += e.bladeApt;
+    if (e.windApt) aptitude.wind += e.windApt;
+    if (e.woodApt) aptitude.wood += e.woodApt;
     if (e.cdReducePct) cdReducePct += e.cdReducePct;
     if (e.expPct) expPct += e.expPct;
   }
@@ -154,6 +226,16 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     }
   }
 
+  // 法宝静态加成
+  if (save.equippedArtifact) {
+    const lv = save.equippedArtifact.level || 1;
+    atkPct += (lv - 1) * 0.05;
+    hpPct += (lv - 1) * 0.05;
+    if (save.equippedArtifact.effectType === 'crit_beam') {
+      crit += 12 + (lv - 1) * 2;
+    }
+  }
+
   // 逆天改命静态加成
   if (save.destinies.includes('destiny_swift_step')) {
     speedPct += 0.2;
@@ -163,12 +245,10 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     crit += 10;
   }
 
-  // 月度灵气潮汐
   if (save.monthlyBuff?.expPct) {
     expPct += save.monthlyBuff.expPct;
   }
 
-  // 主武器流派资质增伤（每 10 点资质 +3% 攻击）
   const mainSchool = save.equipped.attack?.school || 'sword';
   atkPct += (aptitude[mainSchool] || 0) * 0.003;
 
@@ -182,12 +262,12 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     mp: Math.max(0, Math.round(maxMp * Math.max(0, Math.min(1, save.mpRatio)))),
     atk: Math.max(10, Math.round(atk * (1 + atkPct))),
     def: Math.max(2, Math.round(def * (1 + defPct))),
-    crit: Math.min(85, Math.round(crit)),
+    crit: Math.min(90, Math.round(crit)),
     moveSpeed: Math.round(moveSpeed * (1 + speedPct)),
     comprehension,
     luck,
     aptitude,
-    cdReducePct: Math.min(55, cdReducePct),
+    cdReducePct: Math.min(60, cdReducePct),
     expPct,
   };
 }
@@ -199,7 +279,7 @@ export function getRealmDisplayName(save: SaveData): string {
 
 export function getCurrentMaxExp(save: SaveData): number {
   const realm = REALMS[save.realmIndex] || REALMS[0];
-  return realm.maxExp[save.subStage] || 9999;
+  return realm.maxExp[save.subStage] || 999999;
 }
 
 export function getMaterialCount(save: SaveData, matId: string): number {
@@ -220,7 +300,7 @@ export function addMaterial(save: SaveData, matId: string, delta: number): void 
 
 export function addLog(save: SaveData, text: string): void {
   save.logs.unshift(`【${save.year}年${save.month}月${save.day}日】${text}`);
-  if (save.logs.length > 30) save.logs.length = 30;
+  if (save.logs.length > 35) save.logs.length = 35;
 }
 
 export function advanceDays(save: SaveData, days: number): string | null {
@@ -237,14 +317,12 @@ export function advanceDays(save: SaveData, days: number): string | null {
     save.monthlyBuff = buff;
     const monthKey = save.year * 12 + save.month;
     save.shop = generateShopStock(save.realmIndex, monthKey);
-    // 刷新奇遇点的已清除状态
     save.mapNodes.forEach((n) => {
       if (n.type === 'adventure') n.cleared = false;
     });
-    // 每月自然恢复部分体力灵力
     save.hpRatio = Math.min(1, save.hpRatio + 0.25);
     save.mpRatio = Math.min(1, save.mpRatio + 0.35);
-    monthMsg = `岁月流转，已至 ${save.year} 年 ${save.month} 月。天地异象：${buff.name}。城镇坊市与奇遇均已刷新！`;
+    monthMsg = `岁月流转，已至 ${save.year} 年 ${save.month} 月。天地异象：${buff.name}。三州坊市与奇遇均已刷新！`;
     addLog(save, monthMsg);
   }
   SaveManager.save(save);
