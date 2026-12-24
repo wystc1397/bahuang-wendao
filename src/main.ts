@@ -1,0 +1,657 @@
+import './styles/ink.css';
+import { CombatConfig, CombatEngine, CombatHudSnapshot, CombatResult } from './combat/CombatEngine';
+import { AudioEngine } from './core/AudioEngine';
+import {
+  addLog,
+  addMaterial,
+  advanceDays,
+  computePlayerStats,
+  createNewSave,
+  gainExp,
+  gainGold,
+  getCurrentMaxExp,
+  getRealmDisplayName,
+} from './core/GameState';
+import { SaveManager } from './core/SaveManager';
+import { ADVENTURE_EVENTS } from './data/events';
+import { MATERIALS, RARITY_LABEL, REALMS, SCHOOL_LABEL } from './data/realms';
+import { rollInnateTraits } from './data/traits';
+import { ElementSchool, InnateTrait, MapNode, SaveData } from './types/game';
+import {
+  openAdventureModal,
+  openBreakthroughModal,
+  openCharacterModal,
+  openSettingsModal,
+  openTownModal,
+} from './ui/Modals';
+import { showToast } from './ui/Toast';
+import { WorldMapView } from './world/MapRenderer';
+
+const app = document.getElementById('app') as HTMLDivElement;
+
+let currentSave: SaveData | null = null;
+let mapView: WorldMapView | null = null;
+let combatEngine: CombatEngine | null = null;
+let selectedNode: MapNode | null = null;
+
+function cleanupViews(): void {
+  if (mapView) {
+    mapView.destroy();
+    mapView = null;
+  }
+  if (combatEngine) {
+    combatEngine.destroy();
+    combatEngine = null;
+  }
+}
+
+// ==========================================
+// 1. 标题与创角抽先天气运界面
+// ==========================================
+function renderTitleScreen(): void {
+  cleanupViews();
+  const slots = SaveManager.listSlots();
+  let chosenSchool: ElementSchool = 'sword';
+  let rolledTraits: InnateTrait[] = rollInnateTraits();
+  let daoName = '青云散人';
+
+  const draw = () => {
+    const slotsHtml = slots
+      .map((s, idx) => {
+        const slotId = idx + 1;
+        if (!s) {
+          return `<div class="item-card" style="padding:7px 9px;"><div class="i-head"><span>存档 ${slotId}</span><span style="color:var(--ink-soft);">空</span></div></div>`;
+        }
+        return `
+          <div class="item-card" style="padding:7px 9px;">
+            <div class="i-head">
+              <span>${s.name} · ${getRealmDisplayName(s)}</span>
+              <span style="font-size:11px;color:var(--ink-soft);">${s.year}年${s.month}月</span>
+            </div>
+            <div style="display:flex;gap:6px;margin-top:4px;">
+              <button class="ink-btn primary" style="flex:1;padding:4px 8px;font-size:12px;" data-load-slot="${slotId}">继续仙途</button>
+              <button class="ink-btn ghost" style="padding:4px 8px;font-size:11px;" data-del-slot="${slotId}">删档</button>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+
+    const traitsHtml = rolledTraits
+      .map(
+        (t) => `
+        <div class="trait-card rarity-${t.rarity}">
+          <div class="t-name rarity-${t.rarity}">【${RARITY_LABEL[t.rarity]}】${t.name}</div>
+          <div class="t-desc">${t.desc}</div>
+        </div>
+      `
+      )
+      .join('');
+
+    app.innerHTML = `
+      <div class="screen title-screen">
+        <div class="title-layout">
+          <div class="title-left">
+            <div>
+              <div class="game-logo">
+                <div class="seal-badge" style="margin:0;width:48px;height:48px;font-size:26px;">道</div>
+                <div>
+                  <h1>八荒问道</h1>
+                  <div class="sub">水墨横屏单机修仙 · 阶段一</div>
+                </div>
+              </div>
+              <p style="font-size:12px;color:var(--ink-soft);line-height:1.55;margin:10px 0;">
+                左手摇杆走位，右手挥剑御雷。从炼气起步，斩山海妖兽，逆天改命！
+              </p>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <div style="font-size:12px;font-weight:700;">已有存档</div>
+              ${slotsHtml}
+            </div>
+          </div>
+
+          <div class="title-right">
+            <div>
+              <div class="form-row">
+                <label style="font-size:13px;font-weight:700;">道号</label>
+                <input class="ink-input" id="inp-name" value="${daoName}" maxlength="10" placeholder="输入道号" />
+                <button class="ink-btn" id="btn-reroll">重掷气运</button>
+              </div>
+
+              <div class="form-row" style="margin-bottom:6px;">
+                <span style="font-size:13px;font-weight:700;">初始流派</span>
+                <button class="ink-btn ${chosenSchool === 'sword' ? 'primary' : ''}" data-school="sword">剑修 · 高频飞剑</button>
+                <button class="ink-btn ${chosenSchool === 'fire' ? 'primary' : ''}" data-school="fire">火修 · 灼烧爆燃</button>
+                <button class="ink-btn ${chosenSchool === 'thunder' ? 'primary' : ''}" data-school="thunder">雷修 · 连锁暴击</button>
+              </div>
+
+              <div style="font-size:12px;color:var(--ink-soft);">先天气运（可无限重掷，寻得红紫神命）：</div>
+              <div class="trait-grid">${traitsHtml}</div>
+            </div>
+
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
+              <span style="font-size:11px;color:var(--ink-soft);">提示：iPhone Safari 可点「分享 → 添加到主屏幕」全屏离线玩</span>
+              <button class="ink-btn primary" id="btn-start" style="padding:10px 22px;font-size:15px;">踏入仙途</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    const nameInput = document.getElementById('inp-name') as HTMLInputElement;
+    nameInput?.addEventListener('input', () => {
+      daoName = nameInput.value;
+    });
+
+    document.getElementById('btn-reroll')?.addEventListener('click', () => {
+      AudioEngine.unlock();
+      AudioEngine.playClick();
+      rolledTraits = rollInnateTraits();
+      draw();
+    });
+
+    app.querySelectorAll('[data-school]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        AudioEngine.unlock();
+        AudioEngine.playClick();
+        chosenSchool = btn.getAttribute('data-school') as ElementSchool;
+        draw();
+      });
+    });
+
+    app.querySelectorAll('[data-load-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        AudioEngine.unlock();
+        AudioEngine.playClick();
+        const slotId = Number(btn.getAttribute('data-load-slot'));
+        const loaded = SaveManager.load(slotId);
+        if (loaded) {
+          currentSave = loaded;
+          renderWorldScreen();
+        }
+      });
+    });
+
+    app.querySelectorAll('[data-del-slot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const slotId = Number(btn.getAttribute('data-del-slot'));
+        if (confirm(`确定要删除存档 ${slotId} 吗？`)) {
+          SaveManager.deleteSlot(slotId);
+          renderTitleScreen();
+        }
+      });
+    });
+
+    document.getElementById('btn-start')?.addEventListener('click', () => {
+      AudioEngine.unlock();
+      AudioEngine.playBreakthrough();
+      const emptyIdx = slots.findIndex((x) => x === null);
+      const targetSlot = emptyIdx >= 0 ? emptyIdx + 1 : 1;
+      currentSave = createNewSave(targetSlot, daoName, chosenSchool, rolledTraits);
+      renderWorldScreen();
+    });
+  };
+
+  draw();
+}
+
+// ==========================================
+// 2. 永宁州水墨大地图界面
+// ==========================================
+function renderWorldScreen(): void {
+  if (!currentSave) return renderTitleScreen();
+  cleanupViews();
+  const save = currentSave;
+  selectedNode = save.mapNodes.find((n) => n.id === save.currentNodeId) || save.mapNodes[0];
+
+  app.innerHTML = `
+    <div class="screen">
+      <canvas class="world-canvas" id="world-canvas"></canvas>
+
+      <div class="hud-top">
+        <div class="hud-group">
+          <div class="hud-card" id="world-player-hud"></div>
+        </div>
+        <div class="hud-group">
+          <div class="hud-card" id="world-time-hud" style="text-align:right;"></div>
+          <button class="ink-btn" id="btn-settings">纪事/存档</button>
+        </div>
+      </div>
+
+      <div class="hud-bottom">
+        <div class="hud-actions">
+          <button class="ink-btn" id="btn-char">人物</button>
+          <button class="ink-btn" id="btn-skills">功法</button>
+          <button class="ink-btn" id="btn-bag">储物戒</button>
+          <button class="ink-btn primary" id="btn-breakthrough">突破</button>
+          <button class="ink-btn ghost" id="btn-center">定位</button>
+        </div>
+        <div class="node-inspector" id="node-inspector"></div>
+      </div>
+    </div>
+  `;
+
+  const canvas = document.getElementById('world-canvas') as HTMLCanvasElement;
+  mapView = new WorldMapView(canvas, save, (node) => {
+    AudioEngine.playClick();
+    selectedNode = node;
+    refreshWorldHud();
+  });
+
+  const refreshWorldHud = () => {
+    if (!currentSave) return;
+    const s = currentSave;
+    const stats = computePlayerStats(s);
+    const maxExp = getCurrentMaxExp(s);
+    const canBt = s.exp >= maxExp;
+
+    const pHud = document.getElementById('world-player-hud');
+    if (pHud) {
+      pHud.innerHTML = `
+        <div style="display:flex;align-items:center;gap:8px;">
+          <b style="font-size:14px;">${s.name}</b>
+          <span class="tag-pill">${getRealmDisplayName(s)}</span>
+          <span style="font-size:12px;color:var(--gold);font-weight:700;">灵石 ${s.gold}</span>
+        </div>
+        <div class="bar-wrap">
+          <span>体</span>
+          <div class="bar-track"><div class="bar-fill bar-hp" style="width:${Math.round((stats.hp / stats.maxHp) * 100)}%"></div></div>
+          <span>${stats.hp}/${stats.maxHp}</span>
+          <span style="margin-left:4px;">灵</span>
+          <div class="bar-track"><div class="bar-fill bar-mp" style="width:${Math.round((stats.mp / stats.maxMp) * 100)}%"></div></div>
+          <span>${stats.mp}/${stats.maxMp}</span>
+        </div>
+        <div class="bar-wrap">
+          <span>修</span>
+          <div class="bar-track" style="width:168px;"><div class="bar-fill bar-exp" style="width:${Math.min(100, Math.round((s.exp / maxExp) * 100))}%"></div></div>
+          <span>${s.exp}/${maxExp}${canBt ? ' (可突破!)' : ''}</span>
+        </div>
+      `;
+    }
+
+    const tHud = document.getElementById('world-time-hud');
+    if (tHud) {
+      tHud.innerHTML = `
+        <div style="font-size:13px;font-weight:700;">${s.year} 年 ${s.month} 月 ${s.day} 日</div>
+        <div style="font-size:11px;color:var(--ink-soft);">${s.monthlyBuff?.name || '永宁州 · 晴'}</div>
+      `;
+    }
+
+    const btBtn = document.getElementById('btn-breakthrough') as HTMLButtonElement;
+    if (btBtn) {
+      btBtn.textContent = canBt ? '境界突破!' : '突破';
+      btBtn.style.boxShadow = canBt ? '0 0 12px rgba(184,59,42,0.65)' : '';
+    }
+
+    const insp = document.getElementById('node-inspector');
+    if (insp && selectedNode) {
+      const curNode = s.mapNodes.find((n) => n.id === s.currentNodeId) || s.mapNodes[0];
+      const isHere = selectedNode.id === curNode.id;
+      const dist = Math.hypot(selectedNode.x - curNode.x, selectedNode.y - curNode.y);
+      const travelDays = Math.max(1, Math.round(dist / 120));
+      const realmLabel = REALMS[selectedNode.realmLevel]?.name || '炼气';
+
+      let actionBtn = '';
+      if (!isHere) {
+        actionBtn = `<button class="ink-btn primary" data-travel>御剑前往（耗时 ${travelDays} 日）</button>`;
+      } else if (selectedNode.type === 'town') {
+        actionBtn = `<button class="ink-btn primary" data-enter-town>进入${selectedNode.name}（坊市/琅琊阁/客栈）</button>`;
+      } else if (selectedNode.type === 'spirit_vein') {
+        actionBtn = `<button class="ink-btn jade" data-cultivate>灵脉打坐修炼（耗时 8 日）</button>`;
+      } else if (selectedNode.type === 'beast_lair') {
+        actionBtn = `<button class="ink-btn primary" data-fight-lair>入林斩妖（即时战斗）</button>`;
+      } else if (selectedNode.type === 'secret_realm') {
+        actionBtn = `<button class="ink-btn primary" data-fight-boss>挑战镇守妖王（Boss 战）</button>`;
+      } else if (selectedNode.type === 'adventure') {
+        actionBtn = selectedNode.cleared
+          ? `<button class="ink-btn" disabled>本月机缘已探索（下月刷新）</button>`
+          : `<button class="ink-btn jade" data-explore-adv>探查奇遇（耗时 3 日）</button>`;
+      }
+
+      insp.innerHTML = `
+        <h3>${selectedNode.name} <span class="tag-pill">${realmLabel}区</span></h3>
+        <p>${selectedNode.desc}</p>
+        ${selectedNode.rewardHint ? `<p style="color:var(--vermilion);font-weight:600;margin-bottom:8px;">✦ ${selectedNode.rewardHint}</p>` : ''}
+        <div style="display:flex;gap:8px;justify-content:flex-end;">${actionBtn}</div>
+      `;
+
+      insp.querySelector('[data-travel]')?.addEventListener('click', () => {
+        if (!selectedNode) return;
+        AudioEngine.playDash();
+        s.currentNodeId = selectedNode.id;
+        const msg = advanceDays(s, travelDays);
+        mapView?.updateSave(s);
+        mapView?.selectNodeById(selectedNode.id);
+        showToast(`抵达【${selectedNode.name}】`);
+        if (msg) showToast(msg, 3600);
+        refreshWorldHud();
+      });
+
+      insp.querySelector('[data-enter-town]')?.addEventListener('click', () => {
+        if (!selectedNode) return;
+        AudioEngine.playClick();
+        openTownModal(s, selectedNode.name, refreshWorldHud);
+      });
+
+      insp.querySelector('[data-cultivate]')?.addEventListener('click', () => {
+        if (!selectedNode) return;
+        AudioEngine.playClick();
+        const base = (95 + selectedNode.realmLevel * 120) * (1 + stats.comprehension * 0.008);
+        const gained = gainExp(s, base);
+        s.hpRatio = Math.min(1, s.hpRatio + 0.35);
+        s.mpRatio = Math.min(1, s.mpRatio + 0.5);
+        const msg = advanceDays(s, 8);
+        addLog(s, `在${selectedNode.name}闭关吐纳 8 日，修为 +${gained}。`);
+        showToast(`闭关吐纳完成，修为 +${gained}！`);
+        if (msg) showToast(msg, 3600);
+        refreshWorldHud();
+      });
+
+      insp.querySelector('[data-fight-lair]')?.addEventListener('click', () => {
+        if (!selectedNode) return;
+        AudioEngine.playClick();
+        startCombat({
+          realmLevel: selectedNode.realmLevel,
+          waveCount: 2,
+          title: selectedNode.name,
+        });
+      });
+
+      insp.querySelector('[data-fight-boss]')?.addEventListener('click', () => {
+        if (!selectedNode) return;
+        AudioEngine.playClick();
+        startCombat({
+          realmLevel: selectedNode.realmLevel,
+          bossId: selectedNode.bossId,
+          title: selectedNode.name,
+        });
+      });
+
+      insp.querySelector('[data-explore-adv]')?.addEventListener('click', () => {
+        if (!selectedNode) return;
+        AudioEngine.playClick();
+        selectedNode.cleared = true;
+        const msg = advanceDays(s, 3);
+        if (msg) showToast(msg, 3600);
+        const evt = ADVENTURE_EVENTS[Math.floor(Math.random() * ADVENTURE_EVENTS.length)];
+        openAdventureModal(
+          s,
+          evt,
+          (realm, title) => startCombat({ realmLevel: realm, waveCount: 1, title }),
+          refreshWorldHud
+        );
+      });
+    }
+  };
+
+  document.getElementById('btn-char')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openCharacterModal(save, refreshWorldHud, 'stats');
+  });
+  document.getElementById('btn-skills')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openCharacterModal(save, refreshWorldHud, 'skills');
+  });
+  document.getElementById('btn-bag')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openCharacterModal(save, refreshWorldHud, 'bag');
+  });
+  document.getElementById('btn-breakthrough')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openBreakthroughModal(save, refreshWorldHud);
+  });
+  document.getElementById('btn-center')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    mapView?.centerOnCurrent();
+  });
+  document.getElementById('btn-settings')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openSettingsModal(save, renderTitleScreen, (imported) => {
+      currentSave = imported;
+      renderWorldScreen();
+    });
+  });
+
+  refreshWorldHud();
+}
+
+// ==========================================
+// 3. 横屏即时弹幕战斗界面
+// ==========================================
+function startCombat(config: CombatConfig): void {
+  if (!currentSave) return;
+  cleanupViews();
+  const save = currentSave;
+
+  const atkName = save.equipped.attack?.name || '武技';
+  const spName = save.equipped.special?.name || '绝技';
+  const moName = save.equipped.motion?.name || '身法';
+  const ultName = save.equipped.ultimate?.name || '神通';
+
+  app.innerHTML = `
+    <div class="screen">
+      <canvas class="combat-canvas" id="combat-canvas"></canvas>
+
+      <div class="hud-top">
+        <div class="hud-group">
+          <div class="hud-card" id="combat-player-hud"></div>
+        </div>
+        <div class="hud-group">
+          <span class="hud-card" id="combat-wave-text" style="font-size:12px;font-weight:700;">${config.title}</span>
+          <button class="ink-btn" id="btn-auto-atk">自动普攻: 关</button>
+          <button class="ink-btn ghost" id="btn-retreat">撤退</button>
+        </div>
+      </div>
+
+      <div class="combat-boss-bar" id="combat-boss-bar" style="display:none;">
+        <div class="b-title">
+          <span id="boss-name"></span>
+          <span id="boss-hp-num"></span>
+        </div>
+        <div class="b-track"><div class="b-fill" id="boss-hp-fill" style="width:100%;"></div></div>
+      </div>
+
+      <div class="combat-controls">
+        <div class="skill-pad">
+          <div class="potion-bar">
+            <button class="potion-btn" id="btn-hp-pill">血丹<span class="p-cnt" id="cnt-hp-pill">0</span></button>
+            <button class="potion-btn" id="btn-mp-pill">蓝丹<span class="p-cnt" id="cnt-mp-pill">0</span></button>
+          </div>
+          <button class="skill-btn ultimate" id="btn-ult">
+            <span>${ultName.slice(0, 4)}</span>
+            <span class="s-sub" id="ult-sub">0/8</span>
+            <div class="cd-mask" id="cd-ult" style="display:none;"></div>
+          </button>
+          <button class="skill-btn motion" id="btn-motion">
+            <span>${moName.slice(0, 3)}</span>
+            <span class="s-sub">身法</span>
+            <div class="cd-mask" id="cd-motion" style="display:none;"></div>
+          </button>
+          <button class="skill-btn special" id="btn-special">
+            <span>${spName.slice(0, 3)}</span>
+            <span class="s-sub">绝技</span>
+            <div class="cd-mask" id="cd-special" style="display:none;"></div>
+          </button>
+          <button class="skill-btn attack" id="btn-attack">
+            <span>${atkName.slice(0, 3)}</span>
+            <span class="s-sub">按住连发</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const canvas = document.getElementById('combat-canvas') as HTMLCanvasElement;
+  const pHud = document.getElementById('combat-player-hud')!;
+  const waveEl = document.getElementById('combat-wave-text')!;
+  const bossBar = document.getElementById('combat-boss-bar')!;
+  const bossNameEl = document.getElementById('boss-name')!;
+  const bossHpNumEl = document.getElementById('boss-hp-num')!;
+  const bossHpFillEl = document.getElementById('boss-hp-fill')!;
+
+  const cdSp = document.getElementById('cd-special')!;
+  const cdMo = document.getElementById('cd-motion')!;
+  const cdUlt = document.getElementById('cd-ult')!;
+  const ultSub = document.getElementById('ult-sub')!;
+  const btnUlt = document.getElementById('btn-ult')!;
+  const cntHp = document.getElementById('cnt-hp-pill')!;
+  const cntMp = document.getElementById('cnt-mp-pill')!;
+  const btnAuto = document.getElementById('btn-auto-atk')!;
+
+  const onHudUpdate = (hud: CombatHudSnapshot) => {
+    pHud.innerHTML = `
+      <div class="bar-wrap" style="margin:0;">
+        <span>体</span>
+        <div class="bar-track" style="width:110px;"><div class="bar-fill bar-hp" style="width:${Math.round((hud.hp / hud.maxHp) * 100)}%"></div></div>
+        <span>${hud.hp}/${hud.maxHp}</span>
+      </div>
+      <div class="bar-wrap">
+        <span>灵</span>
+        <div class="bar-track" style="width:110px;"><div class="bar-fill bar-mp" style="width:${Math.round((hud.mp / hud.maxMp) * 100)}%"></div></div>
+        <span>${hud.mp}/${hud.maxMp}</span>
+      </div>
+    `;
+    waveEl.textContent = hud.waveText;
+    cntHp.textContent = String(hud.hpPills);
+    cntMp.textContent = String(hud.mpPills);
+    btnAuto.textContent = hud.autoAttack ? '自动普攻: 开' : '自动普攻: 关';
+
+    if (hud.bossName && hud.bossMaxHp) {
+      bossBar.style.display = 'block';
+      bossNameEl.textContent = `${hud.bossName} · ${hud.bossTitle || ''}`;
+      bossHpNumEl.textContent = `${hud.bossHp}/${hud.bossMaxHp}`;
+      bossHpFillEl.style.width = `${Math.round(((hud.bossHp || 0) / hud.bossMaxHp) * 100)}%`;
+    } else {
+      bossBar.style.display = 'none';
+    }
+
+    cdSp.style.display = hud.cdSpecial > 0 ? 'flex' : 'none';
+    cdSp.textContent = hud.cdSpecial.toFixed(1);
+    cdMo.style.display = hud.cdMotion > 0 ? 'flex' : 'none';
+    cdMo.textContent = hud.cdMotion.toFixed(1);
+    cdUlt.style.display = hud.cdUltimate > 0 ? 'flex' : 'none';
+    cdUlt.textContent = hud.cdUltimate.toFixed(1);
+    ultSub.textContent = hud.ultReady ? '可释放' : `${hud.ultCharge}/${hud.ultNeed}`;
+    btnUlt.classList.toggle('ready', hud.ultReady);
+  };
+
+  const onFinish = (res: CombatResult) => {
+    if (res.usedHpPills > 0) addMaterial(save, 'pill_hp_1', -res.usedHpPills);
+    if (res.usedMpPills > 0) addMaterial(save, 'pill_mp_1', -res.usedMpPills);
+
+    save.hpRatio = res.victory ? Math.max(0.2, res.hpRatio) : 0.25;
+    save.mpRatio = res.victory ? Math.max(0.2, res.mpRatio) : 0.3;
+
+    const expActual = gainExp(save, res.expGained);
+    const goldActual = gainGold(save, res.goldGained);
+    const matLines: string[] = [];
+    for (const dm of res.droppedMaterials) {
+      addMaterial(save, dm.id, dm.count);
+      matLines.push(`${MATERIALS[dm.id]?.name || dm.id} ×${dm.count}`);
+    }
+    if (res.droppedSkill) {
+      save.skillBag.unshift(res.droppedSkill);
+    }
+
+    const monthMsg = advanceDays(save, 2);
+    addLog(
+      save,
+      `${config.title}${res.victory ? '大获全胜' : '重伤撤退'}：修为 +${expActual}，灵石 +${goldActual}${
+        res.droppedSkill ? `，获功法【${res.droppedSkill.name}】` : ''
+      }。`
+    );
+    SaveManager.save(save);
+
+    // 弹出结算面板
+    const backdrop = document.createElement('div');
+    backdrop.className = 'modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="modal-panel" style="max-width:460px;">
+        <div class="modal-header">
+          <h2>${res.victory ? '✦ 斩妖凯旋 ✦' : '重伤暂避'}</h2>
+        </div>
+        <div class="modal-body">
+          <p style="font-size:14px;margin-top:0;">
+            ${res.victory ? '道友剑气纵横，此间妖邪已悉数伏诛！' : '敌势凶猛，你施展保命身法撤回大地图，建议前往客栈休整。'}
+          </p>
+          <div class="stat-strip" style="margin-bottom:10px;">
+            <span>修为 <b>+${expActual}</b></span>
+            <span>灵石 <b>+${goldActual}</b></span>
+          </div>
+          ${
+            matLines.length > 0
+              ? `<p style="font-size:13px;color:var(--jade);font-weight:700;">天材地宝掉落：${matLines.join('、')}</p>`
+              : ''
+          }
+          ${
+            res.droppedSkill
+              ? `<p style="font-size:13px;color:var(--vermilion);font-weight:700;">秘籍掉落：【${RARITY_LABEL[res.droppedSkill.rarity]}】${res.droppedSkill.name}（已入行囊）</p>`
+              : ''
+          }
+          ${monthMsg ? `<p style="font-size:12px;color:var(--ink-soft);">${monthMsg}</p>` : ''}
+          <div style="text-align:right;margin-top:12px;">
+            <button class="ink-btn primary" id="btn-combat-back">返回永宁州大地图</button>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+    document.getElementById('btn-combat-back')?.addEventListener('click', () => {
+      AudioEngine.playClick();
+      backdrop.remove();
+      renderWorldScreen();
+    });
+  };
+
+  combatEngine = new CombatEngine(canvas, save, config, onHudUpdate, onFinish);
+
+  // 绑定触控按键
+  const btnAtk = document.getElementById('btn-attack')!;
+  btnAtk.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    AudioEngine.unlock();
+    btnAtk.classList.add('pressed');
+    combatEngine?.setHoldingAttack(true);
+  });
+  const endAtk = () => {
+    btnAtk.classList.remove('pressed');
+    combatEngine?.setHoldingAttack(false);
+  };
+  btnAtk.addEventListener('pointerup', endAtk);
+  btnAtk.addEventListener('pointercancel', endAtk);
+  btnAtk.addEventListener('pointerleave', endAtk);
+
+  document.getElementById('btn-special')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    AudioEngine.unlock();
+    combatEngine?.triggerSpecial();
+  });
+  document.getElementById('btn-motion')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    AudioEngine.unlock();
+    combatEngine?.triggerMotion();
+  });
+  btnUlt.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    AudioEngine.unlock();
+    combatEngine?.triggerUltimate();
+  });
+  document.getElementById('btn-hp-pill')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    combatEngine?.useHpPill();
+  });
+  document.getElementById('btn-mp-pill')?.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    combatEngine?.useMpPill();
+  });
+  btnAuto.addEventListener('click', () => {
+    AudioEngine.playClick();
+    combatEngine?.toggleAutoAttack();
+  });
+  document.getElementById('btn-retreat')?.addEventListener('click', () => {
+    combatEngine?.retreat();
+  });
+}
+
+// 启动
+renderTitleScreen();

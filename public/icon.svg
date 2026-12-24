@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <rect width="256" height="256" rx="48" fill="#F4EFE2"/>
+  <circle cx="128" cy="128" r="96" fill="none" stroke="#1F1D1A" stroke-width="10" stroke-dasharray="18 8"/>
+  <rect x="74" y="74" width="108" height="108" rx="14" fill="#B83B2A"/>
+  <text x="128" y="148" text-anchor="middle" font-size="76" font-family="serif" font-weight="bold" fill="#F4EFE2">道</text>
+</svg>
