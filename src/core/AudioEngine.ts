@@ -168,6 +168,45 @@ class AudioEngineImpl {
       osc.stop(t + 0.68);
     });
   }
+
+  // 抽卡流星划空 + 金光炸裂音效
+  public playGachaMeteor(grade: 'R' | 'SR' | 'SSR'): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // 升调呼啸流星
+    const sweep = ctx.createOscillator();
+    const sGain = ctx.createGain();
+    sweep.type = 'sine';
+    sweep.frequency.setValueAtTime(220, now);
+    sweep.frequency.exponentialRampToValueAtTime(grade === 'SSR' ? 1280 : grade === 'SR' ? 880 : 540, now + 0.78);
+    sGain.gain.setValueAtTime(0.02, now);
+    sGain.gain.linearRampToValueAtTime(0.12, now + 0.65);
+    sGain.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+    sweep.connect(sGain).connect(ctx.destination);
+    sweep.start(now);
+    sweep.stop(now + 0.88);
+
+    // 坠地璀璨金钟和弦
+    const chord =
+      grade === 'SSR'
+        ? [261.63, 329.63, 392.0, 523.25, 659.25, 783.99]
+        : grade === 'SR'
+        ? [293.66, 369.99, 440.0, 587.33]
+        : [329.63, 392.0, 493.88];
+    chord.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = grade === 'SSR' ? 'triangle' : 'sine';
+      const t = now + 0.82 + idx * 0.045;
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(grade === 'SSR' ? 0.13 : 0.08, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (grade === 'SSR' ? 1.4 : 0.8));
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 1.45);
+    });
+  }
 }
 
 export const AudioEngine = new AudioEngineImpl();

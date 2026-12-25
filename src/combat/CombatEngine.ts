@@ -194,6 +194,15 @@ interface LightningBolt {
   maxLife: number;
 }
 
+interface ArtifactVfx {
+  kind: string;
+  x: number;
+  y: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
 const ARENA_W = 1120;
 const ARENA_H = 700;
 
@@ -258,6 +267,7 @@ export class CombatEngine {
   private trailPoints: { x: number; y: number; life: number }[] = [];
   private shockwaves: Shockwave[] = [];
   private lightningBolts: LightningBolt[] = [];
+  private artifactVfx: ArtifactVfx[] = [];
   private ultBanner: { text: string; color: string; life: number; maxLife: number } | null = null;
 
   private nextEnemyId = 1;
@@ -1697,8 +1707,18 @@ export class CombatEngine {
     const t = this.getNearestEnemy();
     const baseAngle = t ? Math.atan2(t.y - this.py, t.x - this.px) : this.aimAngle;
 
+    // 触发法宝专属具现法相特效！
+    const spawnArtVfx = (kind: string, vx: number, vy: number, radius = 90, life = 0.85) => {
+      this.artifactVfx.push({ kind, x: vx, y: vy, radius, life, maxLife: life });
+    };
+    if (tpl.grade === 'SSR') {
+      this.shake(0.18, 4.5);
+    }
+
     switch (tpl.effectType) {
       case 'xuanyuan_sword': {
+        spawnArtVfx('xuanyuan_sword', this.px, this.py, 105, 0.78);
+        this.spawnShockwave(this.px, this.py, 130, '#ffd966', 0.34);
         const cnt = c >= 1 ? 7 : 5;
         for (let i = 0; i < cnt; i++) {
           const a = baseAngle + (i - (cnt - 1) / 2) * 0.13;
@@ -1724,10 +1744,13 @@ export class CombatEngine {
         break;
       }
       case 'donghuang_bell': {
+        spawnArtVfx('donghuang_bell', this.px, this.py - 32, 120, 0.95);
         const sh = Math.round(this.stats.maxHp * (c >= 1 ? 0.22 : 0.15) * (1 + owned.ascension * 0.15));
         this.addShield(sh);
         if (c >= 4) this.invulnTimer = Math.max(this.invulnTimer, 0.8);
-        this.spawnShockwave(this.px, this.py, c >= 6 ? 320 : 210, '#c9922b', 0.45);
+        this.spawnShockwave(this.px, this.py, c >= 6 ? 340 : 225, '#ffd966', 0.5);
+        this.spawnShockwave(this.px, this.py, c >= 6 ? 240 : 155, '#c9922b', 0.42);
+        AudioEngine.playUltimate();
         for (const e of [...this.enemies]) {
           if (c >= 6 || Math.hypot(e.x - this.px, e.y - this.py) <= 215) {
             this.damageEnemy(e, this.stats.atk * 1.45 * dmgMult, 'earth', 15);
@@ -1740,6 +1763,7 @@ export class CombatEngine {
         break;
       }
       case 'lianyao_pot': {
+        spawnArtVfx('lianyao_pot', this.px, this.py - 34, 85, 0.8);
         const cnt = c >= 6 ? 4 : c >= 1 ? 2 : 1;
         for (let i = 0; i < cnt; i++) {
           const a = baseAngle + (i - (cnt - 1) / 2) * 0.24;
@@ -1769,6 +1793,7 @@ export class CombatEngine {
         break;
       }
       case 'shennong_cauldron': {
+        spawnArtVfx('shennong_cauldron', this.px, this.py, 115, 0.95);
         const recPct = c >= 1 ? 0.15 : 0.1;
         this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * recPct));
         this.mp = Math.min(this.stats.maxMp, this.mp + Math.round(this.stats.maxMp * recPct));
@@ -1786,6 +1811,7 @@ export class CombatEngine {
         const bolts = c >= 6 ? 2 : 1;
         const strongest = [...this.enemies].sort((a, b) => b.hp - a.hp)[0];
         if (strongest) {
+          spawnArtVfx('haotian_eye', strongest.x, strongest.y - 88, 72, 0.85);
           for (let b = 0; b < bolts; b++) {
             this.spawnThunderBolt(strongest.x, strongest.y, this.stats.atk * 1.9 * dmgMult, c >= 1 ? 55 : 25, false);
           }
@@ -1795,6 +1821,7 @@ export class CombatEngine {
       }
       case 'huntian_silk': {
         const rad = c >= 1 ? 185 : 140;
+        spawnArtVfx('huntian_silk', this.px, this.py, rad, 0.72);
         this.spawnShockwave(this.px, this.py, rad, '#d94e28', 0.36);
         if (c >= 4) this.addShield(this.stats.maxHp * 0.1);
         for (const e of [...this.enemies]) {
@@ -1809,6 +1836,8 @@ export class CombatEngine {
         const hits = c >= 6 ? 2 : 1;
         for (let k = 0; k < hits; k++) {
           const target = this.enemies[k % this.enemies.length];
+          spawnArtVfx('fantian_seal', target.x, target.y, 110, 0.85);
+          this.shake(0.18, 5);
           this.spawnShockwave(target.x, target.y, 125, '#8f6b32', 0.36);
           for (const e of [...this.enemies]) {
             if (Math.hypot(e.x - target.x, e.y - target.y) <= 125) {
@@ -1822,6 +1851,7 @@ export class CombatEngine {
         break;
       }
       case 'dinghai_pearl': {
+        spawnArtVfx('dinghai_pearl', this.px, this.py, 155, 0.85);
         const heal = Math.round(this.stats.maxHp * (c >= 1 ? 0.11 : 0.08));
         this.hp = Math.min(this.stats.maxHp, this.hp + heal);
         this.addShield(heal);
@@ -2430,6 +2460,10 @@ export class CombatEngine {
       this.lightningBolts[i].life -= dt;
       if (this.lightningBolts[i].life <= 0) this.lightningBolts.splice(i, 1);
     }
+    for (let i = this.artifactVfx.length - 1; i >= 0; i--) {
+      this.artifactVfx[i].life -= dt;
+      if (this.artifactVfx[i].life <= 0) this.artifactVfx.splice(i, 1);
+    }
     if (this.ultBanner) {
       this.ultBanner.life -= dt;
       if (this.ultBanner.life <= 0) this.ultBanner = null;
@@ -2760,6 +2794,8 @@ export class CombatEngine {
     }
 
     // 主角（水墨仙侠修士立绘精灵）
+    const activeArtId = this.save.artifactLoadout?.[this.activeSlotIdx];
+    const activeArtTpl = activeArtId ? getArtifactTemplate(activeArtId) : undefined;
     drawHeroSprite(
       ctx,
       this.px,
@@ -2769,8 +2805,22 @@ export class CombatEngine {
       nowSec,
       this.invulnTimer > 0,
       this.hitFlash > 0,
-      Boolean(this.save.equippedArtifact)
+      Boolean(activeArtTpl)
     );
+
+    // 尊贵 SSR/SR 法宝随行双环圣光
+    if (activeArtTpl && (activeArtTpl.grade === 'SSR' || activeArtTpl.grade === 'SR')) {
+      ctx.save();
+      ctx.translate(this.px, this.py);
+      ctx.rotate(nowSec * 1.8);
+      ctx.strokeStyle = activeArtTpl.grade === 'SSR' ? 'rgba(255, 217, 102, 0.72)' : 'rgba(184, 148, 255, 0.65)';
+      ctx.lineWidth = activeArtTpl.grade === 'SSR' ? 2.2 : 1.6;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(0, 0, 32, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // 弹幕渲染（带流光尾迹）
     for (const p of this.projectiles) {
@@ -2833,6 +2883,141 @@ export class CombatEngine {
         ctx.lineWidth = p.fromPlayer ? 1.5 : 2;
         ctx.strokeStyle = p.fromPlayer ? '#fff8e8' : '#1f1d1a';
         ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 本命法宝具现法相虚影特效（巨钟/金剑阵/炼妖壶/长生鼎/昊天眼/红绫/翻天印/定海珠）
+    for (const vfx of this.artifactVfx) {
+      const p = 1 - Math.max(0, vfx.life / vfx.maxLife);
+      const alpha = p < 0.2 ? p / 0.2 : Math.max(0, 1 - (p - 0.2) / 0.8);
+      ctx.save();
+      ctx.translate(vfx.x, vfx.y);
+      ctx.globalAlpha = alpha;
+
+      if (vfx.kind === 'donghuang_bell') {
+        const sc = 0.75 + p * 0.4;
+        ctx.scale(sc, sc);
+        ctx.fillStyle = 'rgba(245, 194, 73, 0.34)';
+        ctx.strokeStyle = '#ffd966';
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.moveTo(-26, -34);
+        ctx.quadraticCurveTo(0, -56, 26, -34);
+        ctx.lineTo(38, 24);
+        ctx.quadraticCurveTo(0, 38, -38, 24);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff5cc';
+        ctx.font = '700 24px "Songti SC", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('皇', 0, -4);
+      } else if (vfx.kind === 'xuanyuan_sword') {
+        ctx.rotate(p * 2.5);
+        ctx.strokeStyle = '#ffd966';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, vfx.radius * (0.65 + p * 0.45), 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 8; i++) {
+          const a = (Math.PI * 2 * i) / 8;
+          ctx.save();
+          ctx.rotate(a);
+          ctx.fillStyle = '#fff3b0';
+          ctx.beginPath();
+          ctx.moveTo(vfx.radius * 0.85, 0);
+          ctx.lineTo(vfx.radius * 0.45, -5);
+          ctx.lineTo(vfx.radius * 0.45, 5);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      } else if (vfx.kind === 'lianyao_pot') {
+        ctx.fillStyle = 'rgba(217, 78, 40, 0.45)';
+        ctx.strokeStyle = '#ffd966';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, 26 + p * 12, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#fff3b0';
+        ctx.font = '700 20px "Songti SC", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('炼', 0, 1);
+      } else if (vfx.kind === 'shennong_cauldron') {
+        ctx.strokeStyle = '#7fd4c6';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, vfx.radius * (0.5 + p * 0.5), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(46, 139, 125, 0.25)';
+        ctx.fill();
+        ctx.fillStyle = '#e0fff6';
+        ctx.font = '700 22px "Songti SC", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('生', 0, 0);
+      } else if (vfx.kind === 'haotian_eye') {
+        ctx.fillStyle = 'rgba(255, 245, 200, 0.88)';
+        ctx.strokeStyle = '#ffd966';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(-42, 0);
+        ctx.quadraticCurveTo(0, -28, 42, 0);
+        ctx.quadraticCurveTo(0, 28, -42, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#6b4ce6';
+        ctx.beginPath();
+        ctx.arc(0, 0, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#1f1d1a';
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 4, 11, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (vfx.kind === 'huntian_silk') {
+        ctx.rotate(p * 6);
+        ctx.strokeStyle = '#ff5e3a';
+        ctx.lineWidth = 7;
+        ctx.beginPath();
+        ctx.arc(0, 0, vfx.radius * 0.85, 0, Math.PI * 1.2);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffd966';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, vfx.radius * 0.65, Math.PI, Math.PI * 2.2);
+        ctx.stroke();
+      } else if (vfx.kind === 'fantian_seal') {
+        const dropY = (1 - Math.min(1, p * 3)) * -90;
+        ctx.translate(0, dropY);
+        ctx.fillStyle = 'rgba(201, 146, 43, 0.55)';
+        ctx.strokeStyle = '#ffd966';
+        ctx.lineWidth = 3.5;
+        ctx.fillRect(-34, -34, 68, 68);
+        ctx.strokeRect(-34, -34, 68, 68);
+        ctx.fillStyle = '#5e1b12';
+        ctx.font = '800 32px "Songti SC", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('镇', 0, 2);
+      } else if (vfx.kind === 'dinghai_pearl') {
+        ctx.rotate(p * 3);
+        ctx.strokeStyle = '#7fd3ff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, vfx.radius * 0.8, 0, Math.PI * 2);
+        ctx.stroke();
+        for (let i = 0; i < 6; i++) {
+          const a = (Math.PI * 2 * i) / 6;
+          ctx.beginPath();
+          ctx.moveTo(0, 0);
+          ctx.lineTo(Math.cos(a) * vfx.radius * 0.8, Math.sin(a) * vfx.radius * 0.8);
+          ctx.stroke();
+        }
       }
       ctx.restore();
     }

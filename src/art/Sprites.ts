@@ -1,4 +1,4 @@
-import { ElementSchool, MonsterTemplate } from '../types/game';
+import { ArtifactGrade, ElementSchool, MonsterTemplate } from '../types/game';
 
 const SCHOOL_PALETTE: Record<
   ElementSchool,
@@ -378,4 +378,91 @@ export function drawMonsterSprite(
   ctx.fillText(tpl.name.slice(0, 2), 0, radius * 0.36);
 
   ctx.restore();
+}
+
+// 绘制 12 件本命法宝专属国风鎏金 SVG 图标
+export function createArtifactSvg(effectType: string, grade: ArtifactGrade, size = 64): string {
+  const bg =
+    grade === 'SSR'
+      ? 'radial-gradient(circle,#fff5cc 0%,#e6a62c 55%,#5e2412 100%)'
+      : grade === 'SR'
+      ? 'radial-gradient(circle,#f0e8ff 0%,#7b52e8 58%,#2b1854 100%)'
+      : 'radial-gradient(circle,#e4f4ff 0%,#3c82bd 60%,#183652 100%)';
+  const stroke = grade === 'SSR' ? '#ffd966' : grade === 'SR' ? '#d4c2ff' : '#a8dcff';
+
+  let shape = '';
+  switch (effectType) {
+    case 'xuanyuan_sword':
+      shape = `<path d="M40 8 L46 46 L40 52 L34 46 Z" fill="#fff3b0" stroke="#9e5b0e" stroke-width="1.6"/>
+        <line x1="40" y1="12" x2="40" y2="48" stroke="#c9922b" stroke-width="2"/>
+        <path d="M24 48 Q40 42 56 48 L52 54 Q40 49 28 54 Z" fill="#c9922b" stroke="#5e2412" stroke-width="1.4"/>
+        <rect x="37.5" y="52" width="5" height="15" rx="2" fill="#8e281b"/>
+        <circle cx="40" cy="70" r="4" fill="#ffd966"/>`;
+      break;
+    case 'donghuang_bell':
+      shape = `<path d="M26 24 Q40 12 54 24 L60 58 Q40 66 20 58 Z" fill="#f5c249" stroke="#6b340c" stroke-width="2"/>
+        <ellipse cx="40" cy="58" rx="20" ry="6" fill="#a86814" stroke="#6b340c" stroke-width="1.5"/>
+        <path d="M34 17 Q40 8 46 17" fill="none" stroke="#ffd966" stroke-width="3.5"/>
+        <circle cx="40" cy="39" r="8" fill="none" stroke="#8e281b" stroke-width="2"/>
+        <text x="40" y="43" text-anchor="middle" font-size="10" font-weight="bold" fill="#8e281b">皇</text>`;
+      break;
+    case 'lianyao_pot':
+      shape = `<ellipse cx="40" cy="48" rx="20" ry="18" fill="#d94e28" stroke="#47170b" stroke-width="2"/>
+        <rect x="31" y="22" width="18" height="11" rx="3" fill="#c9922b" stroke="#47170b" stroke-width="1.5"/>
+        <ellipse cx="40" cy="21" rx="12" ry="4" fill="#ffd966" stroke="#47170b" stroke-width="1.4"/>
+        <path d="M28 48 Q40 38 52 48 Q40 58 28 48 Z" fill="#ffd966" opacity="0.85"/>`;
+      break;
+    case 'shennong_cauldron':
+      shape = `<path d="M22 30 L58 30 L54 56 Q40 64 26 56 Z" fill="#2e8b7d" stroke="#123d36" stroke-width="2"/>
+        <ellipse cx="40" cy="30" rx="18" ry="5" fill="#7fd4c6" stroke="#123d36" stroke-width="1.6"/>
+        <path d="M18 28 Q14 38 22 40 M62 28 Q66 38 58 40" fill="none" stroke="#ffd966" stroke-width="3"/>
+        <line x1="29" y1="58" x2="26" y2="69" stroke="#123d36" stroke-width="4" stroke-linecap="round"/>
+        <line x1="51" y1="58" x2="54" y2="69" stroke="#123d36" stroke-width="4" stroke-linecap="round"/>`;
+      break;
+    case 'haotian_eye':
+      shape = `<path d="M14 40 Q40 16 66 40 Q40 64 14 40 Z" fill="#fff7dc" stroke="#5a3ec8" stroke-width="2.2"/>
+        <circle cx="40" cy="40" r="12" fill="#6b4ce6" stroke="#ffd966" stroke-width="2"/>
+        <ellipse cx="40" cy="40" rx="4" ry="10" fill="#1f1d1a"/>
+        <circle cx="38" cy="36" r="2.5" fill="#fff"/>`;
+      break;
+    case 'huntian_silk':
+      shape = `<path d="M14 54 Q26 16 42 38 Q56 60 66 24" fill="none" stroke="#ff5e3a" stroke-width="8" stroke-linecap="round"/>
+        <path d="M14 54 Q26 16 42 38 Q56 60 66 24" fill="none" stroke="#ffd966" stroke-width="2.5" stroke-linecap="round"/>`;
+      break;
+    case 'fantian_seal':
+      shape = `<rect x="20" y="34" width="40" height="30" rx="4" fill="#c9922b" stroke="#4f330d" stroke-width="2"/>
+        <path d="M30 34 L34 20 L46 20 L50 34 Z" fill="#ffd966" stroke="#4f330d" stroke-width="1.8"/>
+        <text x="40" y="55" text-anchor="middle" font-size="18" font-weight="bold" fill="#5e1b12">镇</text>`;
+      break;
+    case 'dinghai_pearl':
+      shape = `<circle cx="40" cy="40" r="21" fill="#4ba8e8" stroke="#fff" stroke-width="2"/>
+        <circle cx="33" cy="32" r="6" fill="#d9f4ff" opacity="0.8"/>
+        <path d="M16 44 Q40 58 64 44" fill="none" stroke="#d9f4ff" stroke-width="2.5"/>`;
+      break;
+    case 'qingfeng_box':
+      shape = `<rect x="24" y="20" width="32" height="44" rx="4" fill="#2e8b7d" stroke="#123d36" stroke-width="2"/>
+        <line x1="34" y1="12" x2="34" y2="24" stroke="#e0f7f4" stroke-width="3"/>
+        <line x1="46" y1="12" x2="46" y2="24" stroke="#e0f7f4" stroke-width="3"/>`;
+      break;
+    case 'juling_gourd':
+      shape = `<circle cx="40" cy="52" r="15" fill="#d99a38" stroke="#5c390b" stroke-width="2"/>
+        <circle cx="40" cy="30" r="10" fill="#e8b654" stroke="#5c390b" stroke-width="2"/>
+        <rect x="37" y="15" width="6" height="6" fill="#8e281b"/>`;
+      break;
+    case 'xuantie_mirror':
+      shape = `<circle cx="40" cy="40" r="22" fill="#5e6873" stroke="#ffd966" stroke-width="3"/>
+        <circle cx="40" cy="40" r="13" fill="#d9e8f5" stroke="#1f1d1a" stroke-width="1.5"/>`;
+      break;
+    default:
+      shape = `<rect x="26" y="14" width="28" height="52" rx="3" fill="#f5d78e" stroke="#8e281b" stroke-width="2"/>
+        <polyline points="42,22 34,38 44,38 36,56" fill="none" stroke="#b83b2a" stroke-width="3"/>`;
+      break;
+  }
+
+  return `
+    <svg width="${size}" height="${size}" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg" style="border-radius:10px;background:${bg};border:2px solid ${stroke};box-shadow:0 4px 14px rgba(0,0,0,0.35);flex-shrink:0;">
+      <circle cx="40" cy="40" r="34" fill="none" stroke="${stroke}" stroke-width="1" stroke-dasharray="5 4" opacity="0.7"/>
+      ${shape}
+    </svg>
+  `;
 }
