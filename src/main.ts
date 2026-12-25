@@ -1,4 +1,5 @@
 import './styles/ink.css';
+import { createCultivatorSvg } from './art/Sprites';
 import { CombatConfig, CombatEngine, CombatHudSnapshot, CombatResult } from './combat/CombatEngine';
 import { AudioEngine } from './core/AudioEngine';
 import {
@@ -28,6 +29,7 @@ import {
   openSettingsModal,
   openTownModal,
 } from './ui/Modals';
+import { openGlobalMapModal } from './ui/GlobalMapModal';
 import { openAuctionModal, openSectModal, openSocialModal } from './ui/SocialModals';
 import { showToast } from './ui/Toast';
 import { WorldMapView } from './world/MapRenderer';
@@ -140,15 +142,19 @@ function renderTitleScreen(): void {
 
           <div class="title-right">
             <div>
-              <div class="form-row">
-                <label style="font-size:13px;font-weight:700;">道号</label>
-                <input class="ink-input" id="inp-name" value="${daoName}" maxlength="10" placeholder="输入道号" />
-                <button class="ink-btn" id="btn-reroll">重掷气运</button>
-              </div>
-
-              <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:8px;">
-                <span style="font-size:12px;font-weight:700;">初始流派</span>
-                ${schoolBtns}
+              <div class="hero-preview-box">
+                ${createCultivatorSvg(chosenSchool, '男', 54)}
+                <div style="flex:1;">
+                  <div class="form-row" style="margin-bottom:6px;">
+                    <label style="font-size:13px;font-weight:700;">道号</label>
+                    <input class="ink-input" id="inp-name" value="${daoName}" maxlength="10" placeholder="输入道号" />
+                    <button class="ink-btn" id="btn-reroll">重掷气运</button>
+                  </div>
+                  <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
+                    <span style="font-size:12px;font-weight:700;">流派</span>
+                    ${schoolBtns}
+                  </div>
+                </div>
               </div>
 
               <div style="font-size:12px;color:var(--ink-soft);">先天气运（可无限重掷，寻得红紫神命）：</div>
@@ -240,6 +246,7 @@ function renderWorldScreen(): void {
         </div>
         <div class="hud-group">
           <div class="hud-card" id="world-time-hud" style="text-align:right;"></div>
+          <button class="ink-btn jade" id="btn-global-map">全局地图</button>
           <button class="ink-btn" id="btn-settings">纪事/存档</button>
         </div>
       </div>
@@ -279,26 +286,32 @@ function renderWorldScreen(): void {
     if (pHud) {
       const sectName = s.sect?.sectId ? SECTS.find((x) => x.id === s.sect?.sectId)?.name : null;
       const rankLabel = s.sect?.sectId ? SECT_RANK_INFO[s.sect.rank].name : null;
+      const mainSchool = s.equipped.attack?.school || 'sword';
       pHud.innerHTML = `
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <b style="font-size:14px;">${s.name}</b>
-          <span class="tag-pill">${getRealmDisplayName(s)}</span>
-          ${sectName ? `<span class="tag-pill">${sectName}·${rankLabel}</span>` : ''}
-          <span style="font-size:12px;color:var(--gold);font-weight:700;">灵石 ${s.gold}</span>
-          ${s.equippedArtifact ? `<span class="tag-pill rarity-${s.equippedArtifact.rarity}">${s.equippedArtifact.name}</span>` : ''}
-        </div>
-        <div class="bar-wrap">
-          <span>体</span>
-          <div class="bar-track"><div class="bar-fill bar-hp" style="width:${Math.round((stats.hp / stats.maxHp) * 100)}%"></div></div>
-          <span>${stats.hp}/${stats.maxHp}</span>
-          <span style="margin-left:4px;">灵</span>
-          <div class="bar-track"><div class="bar-fill bar-mp" style="width:${Math.round((stats.mp / stats.maxMp) * 100)}%"></div></div>
-          <span>${stats.mp}/${stats.maxMp}</span>
-        </div>
-        <div class="bar-wrap">
-          <span>修</span>
-          <div class="bar-track" style="width:168px;"><div class="bar-fill bar-exp" style="width:${Math.min(100, Math.round((s.exp / maxExp) * 100))}%"></div></div>
-          <span>${s.exp}/${maxExp}${canBt ? ' (可突破!)' : ''}</span>
+        <div class="hud-hero-row">
+          ${createCultivatorSvg(mainSchool, '男', 42)}
+          <div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <b style="font-size:14px;">${s.name}</b>
+              <span class="tag-pill">${getRealmDisplayName(s)}</span>
+              ${sectName ? `<span class="tag-pill">${sectName}·${rankLabel}</span>` : ''}
+              <span style="font-size:12px;color:var(--gold);font-weight:700;">灵石 ${s.gold}</span>
+              ${s.equippedArtifact ? `<span class="tag-pill rarity-${s.equippedArtifact.rarity}">${s.equippedArtifact.name}</span>` : ''}
+            </div>
+            <div class="bar-wrap">
+              <span>体</span>
+              <div class="bar-track"><div class="bar-fill bar-hp" style="width:${Math.round((stats.hp / stats.maxHp) * 100)}%"></div></div>
+              <span>${stats.hp}/${stats.maxHp}</span>
+              <span style="margin-left:4px;">灵</span>
+              <div class="bar-track"><div class="bar-fill bar-mp" style="width:${Math.round((stats.mp / stats.maxMp) * 100)}%"></div></div>
+              <span>${stats.mp}/${stats.maxMp}</span>
+            </div>
+            <div class="bar-wrap">
+              <span>修</span>
+              <div class="bar-track" style="width:168px;"><div class="bar-fill bar-exp" style="width:${Math.min(100, Math.round((s.exp / maxExp) * 100))}%"></div></div>
+              <span>${s.exp}/${maxExp}${canBt ? ' (可突破!)' : ''}</span>
+            </div>
+          </div>
         </div>
       `;
     }
@@ -491,6 +504,32 @@ function renderWorldScreen(): void {
     AudioEngine.playClick();
     mapView?.centerOnCurrent();
   });
+  document.getElementById('btn-global-map')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openGlobalMapModal(save, (node, travelNow) => {
+      selectedNode = node;
+      if (travelNow && node.id !== save.currentNodeId) {
+        const curNode = save.mapNodes.find((n) => n.id === save.currentNodeId) || save.mapNodes[0];
+        const dist = Math.hypot(node.x - curNode.x, node.y - curNode.y);
+        const travelDays = Math.max(1, Math.min(15, Math.round(dist / 130)));
+        save.currentNodeId = node.id;
+        const msg = advanceDays(save, travelDays);
+        mapView?.updateSave(save);
+        mapView?.focusNode(node.id);
+        showToast(`御剑抵达【${node.name}】`);
+        if (msg) showToast(msg, 3600);
+        const ambusher = checkEnemyAmbush(save);
+        if (ambusher) {
+          showToast(`仇敌【${ambusher.name}】半路拦杀寻仇！`, 3000);
+          startNpcDuel(ambusher, true);
+          return;
+        }
+      } else {
+        mapView?.focusNode(node.id);
+      }
+      refreshWorldHud();
+    });
+  });
   document.getElementById('btn-settings')?.addEventListener('click', () => {
     AudioEngine.playClick();
     openSettingsModal(save, renderTitleScreen, (imported) => {
@@ -585,17 +624,23 @@ function startCombat(config: CombatConfig): void {
   const cntMp = document.getElementById('cnt-mp-pill')!;
   const btnAuto = document.getElementById('btn-auto-atk')!;
 
+  const heroSchool = save.equipped.attack?.school || 'sword';
   const onHudUpdate = (hud: CombatHudSnapshot) => {
     pHud.innerHTML = `
-      <div class="bar-wrap" style="margin:0;">
-        <span>体</span>
-        <div class="bar-track" style="width:110px;"><div class="bar-fill bar-hp" style="width:${Math.round((hud.hp / hud.maxHp) * 100)}%"></div></div>
-        <span>${hud.hp}/${hud.maxHp}</span>
-      </div>
-      <div class="bar-wrap">
-        <span>灵</span>
-        <div class="bar-track" style="width:110px;"><div class="bar-fill bar-mp" style="width:${Math.round((hud.mp / hud.maxMp) * 100)}%"></div></div>
-        <span>${hud.mp}/${hud.maxMp}</span>
+      <div class="hud-hero-row">
+        ${createCultivatorSvg(heroSchool, '男', 36)}
+        <div>
+          <div class="bar-wrap" style="margin:0;">
+            <span>体</span>
+            <div class="bar-track" style="width:110px;"><div class="bar-fill bar-hp" style="width:${Math.round((hud.hp / hud.maxHp) * 100)}%"></div></div>
+            <span>${hud.hp}/${hud.maxHp}</span>
+          </div>
+          <div class="bar-wrap">
+            <span>灵</span>
+            <div class="bar-track" style="width:110px;"><div class="bar-fill bar-mp" style="width:${Math.round((hud.mp / hud.maxMp) * 100)}%"></div></div>
+            <span>${hud.mp}/${hud.maxMp}</span>
+          </div>
+        </div>
       </div>
     `;
     waveEl.textContent = hud.waveText;

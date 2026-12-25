@@ -1,3 +1,4 @@
+import { createCultivatorSvg } from '../art/Sprites';
 import { AudioEngine } from '../core/AudioEngine';
 import {
   addLog,
@@ -371,12 +372,17 @@ export function openSocialModal(
           const canDual = activeNpc.relation === '道侣' || activeNpc.affinity >= 55;
           return `
             <div class="item-card" style="padding:12px;margin-bottom:12px;border-color:var(--vermilion);">
-              <div class="i-head">
-                <span style="font-size:15px;">${activeNpc.name}（${activeNpc.gender} · ${activeNpc.personality}）</span>
-                <span class="tag-pill">${activeNpc.relation} · 好感 ${activeNpc.affinity}</span>
-              </div>
-              <div class="i-desc" style="margin:5px 0 10px;">
-                境界：<b>${realmName}</b> · 流派：<b>${SCHOOL_LABEL[activeNpc.school]}</b> · 身份：${activeNpc.title} · 现居：${locName}
+              <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px;">
+                ${createCultivatorSvg(activeNpc.school, activeNpc.gender, 56)}
+                <div style="flex:1;">
+                  <div class="i-head">
+                    <span style="font-size:15px;">${activeNpc.name}（${activeNpc.gender} · ${activeNpc.personality}）</span>
+                    <span class="tag-pill">${activeNpc.relation} · 好感 ${activeNpc.affinity}</span>
+                  </div>
+                  <div class="i-desc" style="margin-top:4px;">
+                    境界：<b>${realmName}</b> · 流派：<b>${SCHOOL_LABEL[activeNpc.school]}</b> · 身份：${activeNpc.title} · 现居：${locName}
+                  </div>
+                </div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:6px;">
                 <button class="ink-btn" data-act="chat">闲聊论道 (1日)</button>
@@ -408,11 +414,16 @@ export function openSocialModal(
                 n.relation === '仇敌' ? 'var(--vermilion)' : n.relation === '道侣' ? '#b83b6e' : 'var(--jade)';
               return `
                 <div class="item-card" style="cursor:pointer;" data-pick-npc="${n.id}">
-                  <div class="i-head">
-                    <span>${n.name} <small style="color:var(--ink-soft);">(${n.personality})</small></span>
-                    <span class="tag-pill" style="color:${relColor};border-color:${relColor};">${n.relation}</span>
+                  <div style="display:flex;gap:8px;align-items:center;">
+                    ${createCultivatorSvg(n.school, n.gender, 40)}
+                    <div style="flex:1;min-width:0;">
+                      <div class="i-head">
+                        <span>${n.name} <small style="color:var(--ink-soft);">(${n.personality})</small></span>
+                        <span class="tag-pill" style="color:${relColor};border-color:${relColor};">${n.relation}</span>
+                      </div>
+                      <div class="i-desc">${realmName}境 · ${SCHOOL_LABEL[n.school]} · ${n.title}</div>
+                    </div>
                   </div>
-                  <div class="i-desc">${realmName}境 · ${SCHOOL_LABEL[n.school]} · ${n.title}</div>
                   <div style="display:flex;justify-content:space-between;font-size:11px;color:var(--ink-soft);">
                     <span>位于：${locName}</span>
                     <span>好感：${n.affinity}</span>

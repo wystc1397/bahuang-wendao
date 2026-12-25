@@ -1,3 +1,4 @@
+import { drawHeroSprite, drawMonsterSprite } from '../art/Sprites';
 import { AudioEngine } from '../core/AudioEngine';
 import { computePlayerStats, getMaterialCount } from '../core/GameState';
 import { getMonstersForRealm, MONSTERS } from '../data/monsters';
@@ -160,6 +161,24 @@ interface DelayedBlade {
   color: string;
 }
 
+interface Shockwave {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface LightningBolt {
+  points: { x: number; y: number }[];
+  color: string;
+  width: number;
+  life: number;
+  maxLife: number;
+}
+
 const ARENA_W = 1120;
 const ARENA_H = 700;
 
@@ -211,6 +230,9 @@ export class CombatEngine {
   private texts: FloatingText[] = [];
   private delayedBlades: DelayedBlade[] = [];
   private trailPoints: { x: number; y: number; life: number }[] = [];
+  private shockwaves: Shockwave[] = [];
+  private lightningBolts: LightningBolt[] = [];
+  private ultBanner: { text: string; color: string; life: number; maxLife: number } | null = null;
 
   private nextEnemyId = 1;
   private currentWave = 1;
@@ -343,6 +365,8 @@ export class CombatEngine {
     this.invulnTimer = Math.max(this.invulnTimer, 0.75);
     AudioEngine.playUltimate();
     this.shake(0.35, 7);
+    this.spawnShockwave(this.px, this.py, 220, '#c9922b', 0.45);
+    this.ultBanner = { text: `神通 · ${sk.name}`, color: '#b83b2a', life: 1.35, maxLife: 1.35 };
     this.spawnText(this.px, this.py - 45, `神通 · ${sk.name}!`, '#b83b2a', 20);
 
     // 木修万木复苏立即召唤 4 只花妖
@@ -667,7 +691,9 @@ export class CombatEngine {
       const cx = target ? target.x : this.px + Math.cos(angle) * 130;
       const cy = target ? target.y : this.py + Math.sin(angle) * 130;
       this.spawnBurst(cx, cy, '#d94e28', 24);
+      this.spawnShockwave(cx, cy, 140, '#d94e28', 0.35);
       this.spawnBurst(this.px, this.py, '#f5a623', 14);
+      this.spawnShockwave(this.px, this.py, 125, '#f5a623', 0.32);
       for (const e of [...this.enemies]) {
         const nearExplosion =
           Math.hypot(e.x - cx, e.y - cy) <= 135 || Math.hypot(e.x - this.px, e.y - this.py) <= 125;
@@ -698,6 +724,7 @@ export class CombatEngine {
       AudioEngine.playSword();
       this.shake(0.22, 5);
       this.spawnBurst(this.px, this.py, '#9e1f1f', 28);
+      this.spawnShockwave(this.px, this.py, 185, '#9e1f1f', 0.35);
       let hits = 0;
       for (const e of [...this.enemies]) {
         if (Math.hypot(e.x - this.px, e.y - this.py) <= 175 + e.radius) {
@@ -848,18 +875,10 @@ export class CombatEngine {
   }
 
   private spawnThunderBolt(x: number, y: number, damage: number, critBonus: number, restoreMpOnCrit: boolean): void {
-    this.spawnBurst(x, y, '#8d74f5', 14);
-    this.particles.push({
-      x,
-      y: y - 90,
-      vx: 0,
-      vy: 420,
-      size: 16,
-      color: '#d8ccff',
-      alpha: 1,
-      life: 0.22,
-      maxLife: 0.22,
-    });
+    this.spawnBurst(x, y, '#8d74f5', 16);
+    this.spawnShockwave(x, y, 78, '#6b4ce6', 0.28);
+    this.spawnLightningLine(x + (Math.random() - 0.5) * 40, y - 240, x, y, '#c7b8ff', 4);
+    this.spawnLightningLine(x + (Math.random() - 0.5) * 50, y - 200, x, y, '#6b4ce6', 2);
     for (const e of [...this.enemies]) {
       if (Math.hypot(e.x - x, e.y - y) <= 68 + e.radius) {
         const isCrit = this.damageEnemy(e, damage, 'thunder', critBonus);
@@ -868,6 +887,24 @@ export class CombatEngine {
         }
       }
     }
+  }
+
+  private spawnShockwave(x: number, y: number, maxRadius: number, color: string, life = 0.32): void {
+    this.shockwaves.push({ x, y, radius: 12, maxRadius, color, life, maxLife: life });
+  }
+
+  private spawnLightningLine(x1: number, y1: number, x2: number, y2: number, color: string, width = 3): void {
+    const segs = 7;
+    const pts: { x: number; y: number }[] = [{ x: x1, y: y1 }];
+    for (let i = 1; i < segs; i++) {
+      const t = i / segs;
+      pts.push({
+        x: x1 + (x2 - x1) * t + (Math.random() - 0.5) * 28,
+        y: y1 + (y2 - y1) * t + (Math.random() - 0.5) * 18,
+      });
+    }
+    pts.push({ x: x2, y: y2 });
+    this.lightningBolts.push({ points: pts, color, width, life: 0.22, maxLife: 0.22 });
   }
 
   private applyStatus(e: EnemyEntity, status: 'bleed' | 'burn' | 'shock' | 'poison'): void {
@@ -1545,7 +1582,8 @@ export class CombatEngine {
             if (p.mpRestore) this.mp = Math.min(this.stats.maxMp, this.mp + p.mpRestore);
 
             if (p.explodeRadius) {
-              this.spawnBurst(p.x, p.y, '#d94e28', 8);
+              this.spawnBurst(p.x, p.y, '#d94e28', 10);
+              this.spawnShockwave(p.x, p.y, p.explodeRadius, '#d94e28', 0.24);
               for (const other of [...this.enemies]) {
                 if (other.id !== e.id && Math.hypot(other.x - p.x, other.y - p.y) <= p.explodeRadius) {
                   this.damageEnemy(other, p.damage * 0.55, 'fire', 0);
@@ -1558,6 +1596,7 @@ export class CombatEngine {
                 (other) => !p.hitIds.has(other.id) && Math.hypot(other.x - e.x, other.y - e.y) < 190
               );
               if (next) {
+                this.spawnLightningLine(e.x, e.y, next.x, next.y, '#9c86ff', 2.5);
                 p.chainCount--;
                 const a = Math.atan2(next.y - p.y, next.x - p.x);
                 const spd = Math.hypot(p.vx, p.vy);
@@ -1603,6 +1642,21 @@ export class CombatEngine {
       t.life -= dt;
       t.y -= 34 * dt;
       if (t.life <= 0) this.texts.splice(i, 1);
+    }
+    for (let i = this.shockwaves.length - 1; i >= 0; i--) {
+      const sw = this.shockwaves[i];
+      sw.life -= dt;
+      const p = 1 - Math.max(0, sw.life / sw.maxLife);
+      sw.radius = 12 + (sw.maxRadius - 12) * p;
+      if (sw.life <= 0) this.shockwaves.splice(i, 1);
+    }
+    for (let i = this.lightningBolts.length - 1; i >= 0; i--) {
+      this.lightningBolts[i].life -= dt;
+      if (this.lightningBolts[i].life <= 0) this.lightningBolts.splice(i, 1);
+    }
+    if (this.ultBanner) {
+      this.ultBanner.life -= dt;
+      if (this.ultBanner.life <= 0) this.ultBanner = null;
     }
 
     this.hudSyncTimer += dt;
@@ -1895,127 +1949,98 @@ export class CombatEngine {
       ctx.restore();
     }
 
-    // 敌人
+    // 敌人（采用山海经水墨精灵绘制）
+    const nowSec = this.lastTs * 0.001;
     for (const e of this.enemies) {
-      ctx.beginPath();
-      ctx.ellipse(e.x, e.y + e.radius * 0.85, e.radius * 0.85, e.radius * 0.35, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(31, 29, 26, 0.16)';
-      ctx.fill();
-
-      ctx.beginPath();
-      ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
-      ctx.fillStyle = e.hitFlash > 0 ? '#fff' : e.tpl.color;
-      ctx.fill();
-      ctx.lineWidth = e.tpl.isBoss ? 3.5 : 2;
-      ctx.strokeStyle = e.tpl.accentColor;
-      ctx.stroke();
-
-      ctx.fillStyle = '#f4efe2';
-      ctx.font = `700 ${e.tpl.isBoss ? 18 : 12}px "Songti SC", serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(e.tpl.name[0], e.x, e.y + 1);
+      drawMonsterSprite(ctx, e.tpl, e.x, e.y, e.radius, nowSec, e.hitFlash > 0);
 
       if (!e.tpl.isBoss) {
         const bw = e.radius * 2.2;
-        ctx.fillStyle = 'rgba(31, 29, 26, 0.3)';
-        ctx.fillRect(e.x - bw / 2, e.y - e.radius - 10, bw, 5);
+        ctx.fillStyle = 'rgba(31, 29, 26, 0.35)';
+        ctx.fillRect(e.x - bw / 2, e.y - e.radius - 13, bw, 5);
         ctx.fillStyle = '#b83b2a';
-        ctx.fillRect(e.x - bw / 2, e.y - e.radius - 10, bw * Math.max(0, e.hp / e.maxHp), 5);
+        ctx.fillRect(e.x - bw / 2, e.y - e.radius - 13, bw * Math.max(0, e.hp / e.maxHp), 5);
       }
 
       if (e.bleedStacks > 0 || e.burnStacks > 0 || e.poisonStacks > 0) {
         ctx.font = '700 10px sans-serif';
+        ctx.textAlign = 'center';
         ctx.fillStyle = e.poisonStacks > 0 ? '#2d8659' : e.bleedStacks > 0 ? '#2e8b7d' : '#d94e28';
         ctx.fillText(
           e.poisonStacks > 0 ? `毒×${e.poisonStacks}` : e.bleedStacks > 0 ? `血×${e.bleedStacks}` : `灼×${e.burnStacks}`,
           e.x,
-          e.y + e.radius + 12
+          e.y + e.radius + 14
         );
       }
     }
 
-    // 主角
-    ctx.save();
-    ctx.translate(this.px, this.py);
-    ctx.save();
-    ctx.rotate(this.aimAngle);
-    ctx.beginPath();
-    ctx.moveTo(26, 0);
-    ctx.lineTo(18, -5);
-    ctx.lineTo(18, 5);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(184, 59, 42, 0.72)';
-    ctx.fill();
-    ctx.restore();
+    // 主角（水墨仙侠修士立绘精灵）
+    drawHeroSprite(
+      ctx,
+      this.px,
+      this.py,
+      this.aimAngle,
+      this.save.equipped.attack?.school || 'sword',
+      nowSec,
+      this.invulnTimer > 0,
+      this.hitFlash > 0,
+      Boolean(this.save.equippedArtifact)
+    );
 
-    if (this.invulnTimer > 0) {
-      ctx.beginPath();
-      ctx.arc(0, 0, 23, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(46, 139, 125, 0.85)';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-    }
-
-    // 法宝环绕小光球
-    if (this.save.equippedArtifact) {
-      const orbA = this.lastTs * 0.003;
-      ctx.beginPath();
-      ctx.arc(Math.cos(orbA) * 25, Math.sin(orbA) * 25, 5, 0, Math.PI * 2);
-      ctx.fillStyle = '#c9922b';
-      ctx.fill();
-    }
-
-    ctx.beginPath();
-    ctx.arc(0, 0, 16, 0, Math.PI * 2);
-    ctx.fillStyle = this.hitFlash > 0 ? '#b83b2a' : '#1f1d1a';
-    ctx.fill();
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#f4efe2';
-    ctx.stroke();
-
-    ctx.fillStyle = '#f4efe2';
-    ctx.font = '700 13px "Songti SC", serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('道', 0, 1);
-    ctx.restore();
-
-    // 弹幕渲染
+    // 弹幕渲染（带流光尾迹）
     for (const p of this.projectiles) {
       ctx.save();
       ctx.translate(p.x, p.y);
       if (p.isBlade) {
         ctx.rotate(Math.atan2(p.vy, p.vx));
         ctx.strokeStyle = p.color;
-        ctx.lineWidth = 5;
+        ctx.lineWidth = 6;
         ctx.beginPath();
-        ctx.arc(-6, 0, p.radius, -Math.PI * 0.42, Math.PI * 0.42);
+        ctx.arc(-6, 0, p.radius, -Math.PI * 0.45, Math.PI * 0.45);
+        ctx.stroke();
+        ctx.strokeStyle = '#ffccc4';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(-4, 0, p.radius - 3, -Math.PI * 0.35, Math.PI * 0.35);
         ctx.stroke();
       } else if (p.isTornado) {
-        ctx.rotate(this.lastTs * 0.015);
+        ctx.rotate(this.lastTs * 0.018);
         ctx.strokeStyle = p.color;
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 3.5;
         ctx.beginPath();
         ctx.arc(0, 0, p.radius, 0, Math.PI * 1.5);
         ctx.stroke();
+        ctx.strokeStyle = '#b4f2e1';
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.arc(0, 0, p.radius * 0.55, Math.PI * 0.5, Math.PI * 2);
+        ctx.arc(0, 0, p.radius * 0.58, Math.PI * 0.4, Math.PI * 1.9);
         ctx.stroke();
       } else if (p.isSword) {
         ctx.rotate(Math.atan2(p.vy, p.vx));
+        // 青虹拖尾
+        ctx.strokeStyle = 'rgba(127, 212, 198, 0.5)';
+        ctx.lineWidth = 4;
+        ctx.beginPath();
+        ctx.moveTo(-26, 0);
+        ctx.lineTo(-6, 0);
+        ctx.stroke();
         ctx.fillStyle = p.color;
         ctx.beginPath();
-        ctx.moveTo(16, 0);
+        ctx.moveTo(18, 0);
         ctx.lineTo(-10, -5);
         ctx.lineTo(-5, 0);
         ctx.lineTo(-10, 5);
         ctx.closePath();
         ctx.fill();
         ctx.strokeStyle = '#e0f7f4';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.2;
         ctx.stroke();
       } else {
+        // 灵球/火球/敌方弹幕
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius + 3, 0, Math.PI * 2);
+        ctx.fillStyle = p.fromPlayer ? 'rgba(245, 166, 35, 0.22)' : 'rgba(184, 59, 42, 0.25)';
+        ctx.fill();
         ctx.beginPath();
         ctx.arc(0, 0, p.radius, 0, Math.PI * 2);
         ctx.fillStyle = p.color;
@@ -2024,6 +2049,40 @@ export class CombatEngine {
         ctx.strokeStyle = p.fromPlayer ? '#fff8e8' : '#1f1d1a';
         ctx.stroke();
       }
+      ctx.restore();
+    }
+
+    // 扩散冲击波环
+    for (const sw of this.shockwaves) {
+      const alpha = Math.max(0, sw.life / sw.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius, 0, Math.PI * 2);
+      ctx.strokeStyle = sw.color;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(sw.x, sw.y, sw.radius * 0.72, 0, Math.PI * 2);
+      ctx.strokeStyle = '#fff6e0';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 锯齿紫霄闪电链
+    for (const lb of this.lightningBolts) {
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, lb.life / lb.maxLife);
+      ctx.strokeStyle = lb.color;
+      ctx.lineWidth = lb.width;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      lb.points.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -2046,6 +2105,29 @@ export class CombatEngine {
     ctx.globalAlpha = 1;
 
     ctx.restore();
+
+    // 神通水墨大招横幅
+    if (this.ultBanner) {
+      const a = Math.min(1, (this.ultBanner.life / this.ultBanner.maxLife) * 2.2);
+      ctx.save();
+      ctx.globalAlpha = a;
+      ctx.fillStyle = 'rgba(31, 29, 26, 0.78)';
+      ctx.fillRect(0, vh * 0.34, vw, 54);
+      ctx.strokeStyle = '#c9922b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(0, vh * 0.34);
+      ctx.lineTo(vw, vh * 0.34);
+      ctx.moveTo(0, vh * 0.34 + 54);
+      ctx.lineTo(vw, vh * 0.34 + 54);
+      ctx.stroke();
+      ctx.font = '700 26px "Songti SC", serif';
+      ctx.fillStyle = '#f6e7c1';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`✦ ${this.ultBanner.text} ✦`, vw / 2, vh * 0.34 + 27);
+      ctx.restore();
+    }
 
     if (this.joyPointerId !== null) {
       ctx.save();

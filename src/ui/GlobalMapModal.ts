@@ -1,0 +1,158 @@
+import { AudioEngine } from '../core/AudioEngine';
+import { REALMS } from '../data/realms';
+import { MapNode, MapNodeType, SaveData } from '../types/game';
+
+const WORLD_W = 3040;
+const WORLD_H = 960;
+
+const TYPE_META: Record<MapNodeType, { label: string; color: string; icon: string }> = {
+  town: { label: '城镇', color: '#b83b2a', icon: '城' },
+  sect: { label: '宗门', color: '#1e5b7a', icon: '宗' },
+  spirit_vein: { label: '灵脉', color: '#2e8b7d', icon: '灵' },
+  beast_lair: { label: '妖巢', color: '#5e4637', icon: '妖' },
+  secret_realm: { label: '秘境', color: '#6b4ce6', icon: '秘' },
+  adventure: { label: '奇遇', color: '#c9922b', icon: '奇' },
+  mountain: { label: '山岳', color: '#5a554c', icon: '山' },
+};
+
+export function openGlobalMapModal(
+  save: SaveData,
+  onSelectAndFocus: (node: MapNode, travelNow: boolean) => void
+): void {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'modal-backdrop';
+  backdrop.innerHTML = `
+    <div class="modal-panel" style="max-width:820px;">
+      <div class="modal-header">
+        <h2>八荒三州 · 全局山河图</h2>
+        <button class="ink-btn ghost" data-close>关闭</button>
+      </div>
+      <div class="modal-body"></div>
+    </div>
+  `;
+  const close = () => {
+    AudioEngine.playClick();
+    backdrop.remove();
+  };
+  backdrop.querySelector('[data-close]')?.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+  document.body.appendChild(backdrop);
+
+  const body = backdrop.querySelector('.modal-body') as HTMLDivElement;
+  let filter: 'all' | MapNodeType = 'all';
+  let pickedId = save.currentNodeId;
+
+  const render = () => {
+    const nodes = save.mapNodes;
+    const curNode = nodes.find((n) => n.id === save.currentNodeId) || nodes[0];
+    const picked = nodes.find((n) => n.id === pickedId) || curNode;
+    const dist = Math.hypot(picked.x - curNode.x, picked.y - curNode.y);
+    const travelDays = Math.max(1, Math.min(15, Math.round(dist / 130)));
+    const isHere = picked.id === curNode.id;
+
+    const npcCountHere = (save.npcs || []).filter((n) => n.alive && n.nodeId === picked.id).length;
+
+    const filterBtns: { id: 'all' | MapNodeType; label: string }[] = [
+      { id: 'all', label: '全部地标' },
+      { id: 'town', label: '城镇' },
+      { id: 'sect', label: '宗门' },
+      { id: 'secret_realm', label: '秘境Boss' },
+      { id: 'spirit_vein', label: '灵脉' },
+      { id: 'beast_lair', label: '妖巢' },
+      { id: 'adventure', label: '奇遇' },
+    ];
+
+    const pinsHtml = nodes
+      .filter((n) => filter === 'all' || n.type === filter)
+      .map((n) => {
+        const meta = TYPE_META[n.type] || TYPE_META.mountain;
+        const leftPct = ((n.x / WORLD_W) * 100).toFixed(2);
+        const topPct = ((n.y / WORLD_H) * 100).toFixed(2);
+        const active = n.id === picked.id;
+        const isMe = n.id === save.currentNodeId;
+        return `
+          <button
+            class="gmap-pin ${active ? 'active' : ''} ${isMe ? 'current' : ''}"
+            style="left:${leftPct}%;top:${topPct}%;background:${meta.color};"
+            data-gpin="${n.id}"
+            title="${n.name}"
+          >
+            <span>${meta.icon}</span>
+            <em class="gmap-label">${n.name}</em>
+          </button>
+        `;
+      })
+      .join('');
+
+    body.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
+        <div class="tabs" style="margin:0;border:none;padding:0;flex-wrap:wrap;">
+          ${filterBtns
+            .map(
+              (f) =>
+                `<button class="tab-btn ${filter === f.id ? 'active' : ''}" data-gflt="${f.id}">${f.label}</button>`
+            )
+            .join('')}
+        </div>
+        <span class="tag-pill">点击任意地标定位或御剑直达</span>
+      </div>
+
+      <div class="gmap-canvas">
+        <div class="gmap-region" style="left:2%;width:45%;">永宁州（炼气~金丹）</div>
+        <div class="gmap-region" style="left:48%;width:27%;">云陌州（具灵~化神）</div>
+        <div class="gmap-region" style="left:76%;width:22%;">慕仙洲（悟道~登仙）</div>
+        ${pinsHtml}
+      </div>
+
+      <div class="item-card" style="margin-top:10px;padding:10px 12px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+        <div style="flex:1;min-width:220px;">
+          <div class="i-head">
+            <span>${picked.name} · <small>${REALMS[picked.realmLevel]?.name || '炼气'}区</small></span>
+            <span class="tag-pill">${TYPE_META[picked.type]?.label}${npcCountHere > 0 ? ` · ${npcCountHere}位修士` : ''}</span>
+          </div>
+          <div class="i-desc" style="margin-top:3px;">${picked.desc}</div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="ink-btn" data-gfocus>地图聚焦</button>
+          ${
+            isHere
+              ? `<button class="ink-btn jade" disabled>当前所在地</button>`
+              : `<button class="ink-btn primary" data-gtravel>御剑直达 (${travelDays}日)</button>`
+          }
+        </div>
+      </div>
+    `;
+
+    body.querySelectorAll('[data-gflt]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        AudioEngine.playClick();
+        filter = btn.getAttribute('data-gflt') as typeof filter;
+        render();
+      });
+    });
+
+    body.querySelectorAll('[data-gpin]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        AudioEngine.playClick();
+        pickedId = btn.getAttribute('data-gpin')!;
+        render();
+      });
+    });
+
+    body.querySelector('[data-gfocus]')?.addEventListener('click', () => {
+      AudioEngine.playClick();
+      backdrop.remove();
+      onSelectAndFocus(picked, false);
+    });
+
+    body.querySelector('[data-gtravel]')?.addEventListener('click', () => {
+      AudioEngine.playDash();
+      backdrop.remove();
+      onSelectAndFocus(picked, true);
+    });
+  };
+
+  render();
+}

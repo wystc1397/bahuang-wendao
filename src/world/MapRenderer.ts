@@ -1,3 +1,4 @@
+import { drawHeroSprite } from '../art/Sprites';
 import { MapNode, SaveData } from '../types/game';
 
 const WORLD_W = 3040;
@@ -65,8 +66,13 @@ export class WorldMapView {
   }
 
   public centerOnCurrent(): void {
-    const cur = this.save.mapNodes.find((n) => n.id === this.save.currentNodeId);
+    this.focusNode(this.save.currentNodeId);
+  }
+
+  public focusNode(nodeId: string): void {
+    const cur = this.save.mapNodes.find((n) => n.id === nodeId);
     if (!cur) return;
+    this.selectedId = cur.id;
     const rect = this.canvas.getBoundingClientRect();
     this.camX = cur.x - rect.width / 2;
     this.camY = cur.y - rect.height / 2;
@@ -290,23 +296,67 @@ export class WorldMapView {
       ctx.fillText(node.name, node.x, node.y + 34);
 
       if (isCurrent) {
-        const bob = Math.sin(this.time * 4) * 3;
         ctx.save();
-        ctx.translate(node.x, node.y - 34 + bob);
-        ctx.fillStyle = '#1f1d1a';
-        ctx.beginPath();
-        ctx.arc(0, 0, 11, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.strokeStyle = '#f4efe2';
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.fillStyle = '#f4efe2';
-        ctx.font = '700 11px serif';
-        ctx.fillText('道', 0, 1);
+        ctx.translate(node.x, node.y - 38);
+        ctx.scale(0.82, 0.82);
+        drawHeroSprite(
+          ctx,
+          0,
+          0,
+          0,
+          this.save.equipped.attack?.school || 'sword',
+          this.time,
+          false,
+          false,
+          Boolean(this.save.equippedArtifact)
+        );
         ctx.restore();
       }
     }
 
+    ctx.restore();
+
+    // 右上角下方常驻水墨缩略小地图
+    const mw = 154;
+    const mh = 54;
+    const mx = w - mw - 12;
+    const my = 66;
+    ctx.save();
+    ctx.fillStyle = 'rgba(248, 243, 232, 0.9)';
+    ctx.fillRect(mx, my, mw, mh);
+    ctx.strokeStyle = 'rgba(31, 29, 26, 0.72)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(mx, my, mw, mh);
+
+    // 三州分割淡线
+    ctx.strokeStyle = 'rgba(31, 29, 26, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(mx + mw * 0.48, my);
+    ctx.lineTo(mx + mw * 0.48, my + mh);
+    ctx.moveTo(mx + mw * 0.76, my);
+    ctx.lineTo(mx + mw * 0.76, my + mh);
+    ctx.stroke();
+
+    // 节点点位
+    for (const node of nodes) {
+      const nx = mx + (node.x / WORLD_W) * mw;
+      const ny = my + (node.y / WORLD_H) * mh;
+      const isCur = node.id === this.save.currentNodeId;
+      ctx.beginPath();
+      ctx.arc(nx, ny, isCur ? 3.5 : 2.1, 0, Math.PI * 2);
+      ctx.fillStyle = isCur ? '#b83b2a' : (NODE_COLORS[node.type]?.bg || '#5a554c');
+      ctx.fill();
+    }
+
+    // 当前视口框
+    const vx = mx + Math.max(0, this.camX / WORLD_W) * mw;
+    const vy = my + Math.max(0, this.camY / WORLD_H) * mh;
+    const vwBox = Math.min(mw, (w / WORLD_W) * mw);
+    const vhBox = Math.min(mh, (h / WORLD_H) * mh);
+    ctx.strokeStyle = 'rgba(184, 59, 42, 0.85)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(vx, vy, vwBox, vhBox);
     ctx.restore();
   }
 }
