@@ -24,6 +24,7 @@ export interface CombatConfig {
     realmIndex: number;
     school: ElementSchool;
     lethal: boolean;
+    seizeRank?: 'elder' | 'master';
   };
 }
 

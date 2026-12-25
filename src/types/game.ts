@@ -59,6 +59,8 @@ export interface NpcEntity {
   realmIndex: number;
   subStage: number;
   sectId: string | null;
+  sectRank?: SectRank; // 宗门内真实职位：master/elder/core/inner/outer/none
+  partnerNpcId?: string; // NPC 之间的道侣 ID（护短复仇联动）
   nodeId: string;
   affinity: number; // -100 .. 100
   relation: NpcRelation;

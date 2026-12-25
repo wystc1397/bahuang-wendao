@@ -14,6 +14,7 @@ import {
   getCurrentMaxExp,
   getRealmDisplayName,
   progressSectHuntTasks,
+  triggerRevengeOnKill,
 } from './core/GameState';
 import { SaveManager } from './core/SaveManager';
 import { ADVENTURE_EVENTS } from './data/events';
@@ -399,7 +400,7 @@ function renderWorldScreen(): void {
       insp.querySelector('[data-enter-sect]')?.addEventListener('click', () => {
         if (!selectedNode) return;
         AudioEngine.playClick();
-        openSectModal(s, selectedNode.sectId || null, refreshWorldHud);
+        openSectModal(s, selectedNode.sectId || null, startSectChallenge, refreshWorldHud);
       });
 
       insp.querySelector('[data-cultivate]')?.addEventListener('click', () => {
@@ -468,6 +469,22 @@ function renderWorldScreen(): void {
     });
   };
 
+  const startSectChallenge = (npc: NpcEntity, seizeRank: 'elder' | 'master') => {
+    startCombat({
+      realmLevel: npc.realmIndex,
+      title: seizeRank === 'master' ? `宗门大比 · 夺宗主位 (${npc.name})` : `宗门大比 · 夺长老位 (${npc.name})`,
+      duelNpc: {
+        id: npc.id,
+        name: npc.name,
+        title: npc.title,
+        realmIndex: npc.realmIndex,
+        school: npc.school,
+        lethal: false,
+        seizeRank,
+      },
+    });
+  };
+
   document.getElementById('btn-char')?.addEventListener('click', () => {
     AudioEngine.playClick();
     openCharacterModal(save, refreshWorldHud, 'stats');
@@ -486,7 +503,7 @@ function renderWorldScreen(): void {
   });
   document.getElementById('btn-sect')?.addEventListener('click', () => {
     AudioEngine.playClick();
-    openSectModal(save, save.sect?.sectId || null, refreshWorldHud);
+    openSectModal(save, save.sect?.sectId || null, startSectChallenge, refreshWorldHud);
   });
   document.getElementById('btn-social')?.addEventListener('click', () => {
     AudioEngine.playClick();
@@ -690,12 +707,28 @@ function startCombat(config: CombatConfig): void {
       if (config.duelNpc) {
         const npc = save.npcs?.find((n) => n.id === config.duelNpc!.id);
         if (npc) {
-          if (config.duelNpc.lethal) {
+          if (config.duelNpc.seizeRank && save.sect) {
+            const targetRank = config.duelNpc.seizeRank;
+            save.sect.rank = targetRank;
+            if (targetRank === 'master') {
+              npc.sectRank = 'elder';
+              npc.title = npc.title.replace('宗主', '太上长老');
+            } else {
+              npc.sectRank = 'core';
+              npc.title = npc.title.replace('长老', '真传');
+            }
+            const label = SECT_RANK_INFO[targetRank].name;
+            socialNote = `宗门大比力压【${npc.name}】！你当场夺得【${label}】之位，威震全宗！`;
+            addLog(save, socialNote);
+          } else if (config.duelNpc.lethal) {
             npc.alive = false;
             const lootGold = npc.gold;
             save.gold += lootGold;
             addMaterial(save, 'herb_xingchen', 1);
-            socialNote = `你斩杀了【${npc.name}】，搜刮其储物袋获得 ${lootGold} 灵石与星辰紫芝 ×1！`;
+            const avengers = triggerRevengeOnKill(save, npc);
+            socialNote = `你斩杀了【${npc.name}】，搜刮储物袋获得 ${lootGold} 灵石与星辰紫芝 ×1！${
+              avengers.length > 0 ? `（警告：${avengers.join('、')}已对你立下血仇！）` : ''
+            }`;
             addLog(save, socialNote);
           } else {
             npc.affinity = Math.min(100, npc.affinity + 12);

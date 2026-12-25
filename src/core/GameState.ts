@@ -376,33 +376,55 @@ export function advanceDays(save: SaveData, days: number): string | null {
       extras.push('八荒季度拍卖会已于各大城镇盛大开启！');
     }
 
-    // 3. 活的 NPC 独立演进 AI
+    // 3. 360 位活 NPC 独立演进 AI（游历、破境、NPC互结道侣、师父传功、道侣寄礼）
     if (save.npcs && save.npcs.length > 0) {
       const safeNodes = save.mapNodes.filter((n) => n.type === 'town' || n.type === 'sect');
-      let gossipRecorded = false;
+      let gossipCount = 0;
+      let giftCount = 0;
       for (const npc of save.npcs) {
         if (!npc.alive) continue;
-        // 游历迁徙
-        if (Math.random() < 0.35 && safeNodes.length > 0) {
+        // 宗主常驻宗门，其余修士 22% 概率游历迁徙
+        if (npc.sectRank !== 'master' && Math.random() < 0.22 && safeNodes.length > 0) {
           npc.nodeId = safeNodes[Math.floor(Math.random() * safeNodes.length)].id;
         }
         // 自主修炼突破
-        if (Math.random() < 0.16 && npc.realmIndex < 9) {
+        if (Math.random() < 0.08 && npc.realmIndex < 9) {
           npc.subStage += 1;
           if (npc.subStage > 2) {
             npc.subStage = 0;
             npc.realmIndex += 1;
-            if (!gossipRecorded) {
-              gossipRecorded = true;
-              addLog(save, `【八荒传闻】${npc.name}闭关破境，成功晋升【${REALMS[npc.realmIndex]?.name}境】！`);
+            if (gossipCount < 2 && (npc.realmIndex >= 4 || npc.relation !== '陌生')) {
+              gossipCount++;
+              addLog(save, `【八荒月报】${npc.title}「${npc.name}」破境成功，晋升【${REALMS[npc.realmIndex]?.name}境】！`);
             }
           }
         }
-        // 道侣/结义/好友过月寄礼
-        if ((npc.relation === '道侣' || npc.relation === '结义' || npc.relation === '师父') && Math.random() < 0.45) {
-          const giftGold = Math.round(90 * Math.pow(1.45, Math.min(npc.realmIndex, save.realmIndex)));
+        // 师父每月传功指点（高额修为，小概率赠功法）
+        if (npc.relation === '师父' && giftCount < 3) {
+          giftCount++;
+          const teachExp = gainExp(save, 160 * Math.pow(1.55, save.realmIndex));
+          extras.push(`师父【${npc.name}】飞剑传功，修为 +${teachExp}`);
+          if (Math.random() < 0.25) {
+            const sk = rollRandomSkill(save.realmIndex, 75, npc.school);
+            save.skillBag.unshift(sk);
+            extras.push(`师父赐下秘籍【${sk.name}】`);
+          }
+        } else if ((npc.relation === '道侣' || npc.relation === '结义') && Math.random() < 0.45 && giftCount < 3) {
+          giftCount++;
+          const giftGold = Math.round(100 * Math.pow(1.45, Math.min(npc.realmIndex, save.realmIndex)));
           save.gold += giftGold;
           extras.push(`${npc.relation}【${npc.name}】飞剑传书赠你 ${giftGold} 灵石`);
+        }
+      }
+      // 每月随机撮合一对同城未婚 NPC 结为道侣，登上八荒月报
+      const singles = save.npcs.filter((n) => n.alive && !n.partnerNpcId && n.relation !== '道侣');
+      if (singles.length >= 2 && Math.random() < 0.45) {
+        const a = singles[Math.floor(Math.random() * singles.length)];
+        const b = singles.find((x) => x.id !== a.id && x.gender !== a.gender && x.nodeId === a.nodeId);
+        if (b) {
+          a.partnerNpcId = b.id;
+          b.partnerNpcId = a.id;
+          addLog(save, `【八荒月报】${a.name}与${b.name}情投意合，结为仙途道侣！`);
         }
       }
     }
@@ -424,6 +446,41 @@ export function checkEnemyAmbush(save: SaveData): NpcEntity | null {
     return enemies[Math.floor(Math.random() * enemies.length)];
   }
   return null;
+}
+
+// 护短复仇联动：击杀某位 NPC 后，其道侣必结死仇，其同门长老/宗主震怒追杀！
+export function triggerRevengeOnKill(save: SaveData, killed: NpcEntity): string[] {
+  const avengers: string[] = [];
+  if (!save.npcs) return avengers;
+  // 1. 道侣必报血仇
+  if (killed.partnerNpcId) {
+    const partner = save.npcs.find((n) => n.id === killed.partnerNpcId && n.alive);
+    if (partner) {
+      partner.affinity = -100;
+      partner.relation = '仇敌';
+      avengers.push(`道侣【${partner.name}】`);
+    }
+  }
+  // 2. 同门长老/护短弟子震怒记恨
+  if (killed.sectId) {
+    const elders = save.npcs.filter(
+      (n) =>
+        n.alive &&
+        n.id !== killed.id &&
+        n.sectId === killed.sectId &&
+        (n.sectRank === 'elder' || n.sectRank === 'master' || n.personality === '护短')
+    );
+    if (elders.length > 0 && Math.random() < 0.7) {
+      const av = elders[Math.floor(Math.random() * elders.length)];
+      av.affinity = -80;
+      av.relation = '仇敌';
+      avengers.push(`同门【${av.title}·${av.name}】`);
+    }
+  }
+  if (avengers.length > 0) {
+    addLog(save, `【血仇联动】你斩杀${killed.name}的消息传开，${avengers.join('与')}震怒发誓取你性命！`);
+  }
+  return avengers;
 }
 
 export function progressSectHuntTasks(save: SaveData): number {

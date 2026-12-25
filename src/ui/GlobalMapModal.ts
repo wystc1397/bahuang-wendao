@@ -25,7 +25,7 @@ export function openGlobalMapModal(
   backdrop.innerHTML = `
     <div class="modal-panel" style="max-width:820px;">
       <div class="modal-header">
-        <h2>八荒五州 · 全局山河图（8城 · 8宗 · 16秘境）</h2>
+        <h2>八荒五州 · 全局山河图（10城 · 10宗 · 20秘境 · 360修士）</h2>
         <button class="ink-btn ghost" data-close>关闭</button>
       </div>
       <div class="modal-body"></div>

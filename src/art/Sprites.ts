@@ -308,7 +308,10 @@ export function drawMonsterSprite(
     tpl.id.includes('kunpeng') ||
     tpl.id.includes('yinglong') ||
     tpl.id.includes('chongming') ||
-    tpl.id.includes('mingshe')
+    tpl.id.includes('mingshe') ||
+    tpl.id.includes('bifang') ||
+    tpl.id.includes('qiongqi') ||
+    tpl.id.includes('hundun')
   ) {
     // 振翅羽翼/龙翼
     const flap = Math.sin(time * 9) * 8;

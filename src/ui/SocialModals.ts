@@ -12,7 +12,7 @@ import { SaveManager } from '../core/SaveManager';
 import { ARTIFACT_TEMPLATES, MATERIALS, RARITY_LABEL, REALMS, SCHOOL_LABEL } from '../data/realms';
 import { rollRandomSkill } from '../data/skills';
 import { generateSectTasks, SECT_RANK_INFO, SECTS } from '../data/worldSocial';
-import { AuctionLot, NpcEntity, SaveData } from '../types/game';
+import { AuctionLot, NpcEntity, SaveData, SectRank } from '../types/game';
 import { showToast } from './Toast';
 
 function createModal(title: string, onClose: () => void): { backdrop: HTMLDivElement; body: HTMLDivElement } {
@@ -40,15 +40,30 @@ function createModal(title: string, onClose: () => void): { backdrop: HTMLDivEle
   return { backdrop, body: backdrop.querySelector('.modal-body') as HTMLDivElement };
 }
 
+const RANK_WEIGHT: Record<SectRank, number> = {
+  master: 5,
+  elder: 4,
+  core: 3,
+  inner: 2,
+  outer: 1,
+  none: 0,
+};
+
 // ==========================================
-// 1. 宗门大殿（加入 / 晋升至宗主 / 悬赏 / 藏经阁 / 聚宝楼）
+// 1. 宗门大殿（加入 / 晋升 / 宗门花名册挑战夺位 / 悬赏 / 藏经阁）
 // ==========================================
-export function openSectModal(save: SaveData, focusSectId: string | null, onRefresh: () => void): void {
+export function openSectModal(
+  save: SaveData,
+  focusSectId: string | null,
+  onStartSectChallenge: (npc: NpcEntity, seizeRank: 'elder' | 'master') => void,
+  onRefresh: () => void
+): void {
   const sectState = save.sect!;
   const viewingSectId = focusSectId || sectState.sectId || SECTS[0].id;
   const sectDef = SECTS.find((s) => s.id === viewingSectId) || SECTS[0];
-  const { body } = createModal(`宗门 · ${sectDef.name}`, onRefresh);
-  let tab: 'hall' | 'tasks' | 'vault' = 'hall';
+  const { backdrop, body } = createModal(`宗门 · ${sectDef.name}`, onRefresh);
+  let tab: 'hall' | 'roster' | 'tasks' | 'vault' = 'hall';
+  let rosterPage = 0;
 
   const render = () => {
     const isMember = sectState.sectId === sectDef.id;
@@ -56,14 +71,20 @@ export function openSectModal(save: SaveData, focusSectId: string | null, onRefr
     const nextRankKey = rankInfo.next;
     const nextRankInfo = nextRankKey ? SECT_RANK_INFO[nextRankKey] : null;
     const monthKey = save.year * 12 + save.month;
+    const sectMembers = (save.npcs || [])
+      .filter((n) => n.alive && n.sectId === sectDef.id)
+      .sort((a, b) => (RANK_WEIGHT[b.sectRank || 'outer'] || 0) - (RANK_WEIGHT[a.sectRank || 'outer'] || 0) || b.realmIndex - a.realmIndex);
 
     if (!isMember) {
       const joinedOther = sectState.sectId ? SECTS.find((s) => s.id === sectState.sectId)?.name : null;
+      const masterNpc = sectMembers.find((m) => m.sectRank === 'master');
       body.innerHTML = `
         <div class="item-card" style="padding:14px;">
-          <h3 style="margin:0 0 6px;color:${sectDef.color};">${sectDef.name}（${sectDef.region}）</h3>
+          <h3 style="margin:0 0 6px;color:${sectDef.color};">${sectDef.name}（${sectDef.region} · 在籍弟子 ${sectMembers.length} 人）</h3>
           <p class="i-desc" style="font-size:13px;">${sectDef.desc}</p>
-          <p class="i-desc">镇宗传承：<b>${SCHOOL_LABEL[sectDef.schoolFocus[0]]} / ${SCHOOL_LABEL[sectDef.schoolFocus[1]]}</b></p>
+          <p class="i-desc">镇宗传承：<b>${SCHOOL_LABEL[sectDef.schoolFocus[0]]} / ${SCHOOL_LABEL[sectDef.schoolFocus[1]]}</b>${
+        masterNpc ? ` · 现任宗主：<b>${masterNpc.name}（${REALMS[masterNpc.realmIndex]?.name}境）</b>` : ''
+      }</p>
           ${
             joinedOther
               ? `<p style="font-size:12px;color:var(--vermilion);">你目前是【${joinedOther}】门人，改投本宗将清空原宗门职位与贡献。</p>`
@@ -91,8 +112,9 @@ export function openSectModal(save: SaveData, focusSectId: string | null, onRefr
 
     const header = `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
-        <div class="tabs" style="margin:0;border:none;padding:0;">
+        <div class="tabs" style="margin:0;border:none;padding:0;flex-wrap:wrap;">
           <button class="tab-btn ${tab === 'hall' ? 'active' : ''}" data-tab="hall">议事大殿</button>
+          <button class="tab-btn ${tab === 'roster' ? 'active' : ''}" data-tab="roster">宗门花名册 (${sectMembers.length})</button>
           <button class="tab-btn ${tab === 'tasks' ? 'active' : ''}" data-tab="tasks">悬赏堂</button>
           <button class="tab-btn ${tab === 'vault' ? 'active' : ''}" data-tab="vault">藏经阁 / 聚宝楼</button>
         </div>
@@ -115,16 +137,17 @@ export function openSectModal(save: SaveData, focusSectId: string | null, onRefr
             <span class="tag-pill">月俸：${rankInfo.salaryGold} 灵石 + ${rankInfo.salaryDao} 道韵</span>
           </div>
           <p class="i-desc" style="margin:8px 0;">${sectDef.desc}</p>
+          <p class="i-desc" style="margin:0 0 8px;color:var(--jade);">提示：可在「宗门花名册」直接向现任长老或宗主发起宗门大比挑战，击败即可直接夺位！</p>
           ${
             nextRankInfo
               ? `
             <div style="font-size:12px;margin-bottom:8px;">
-              晋升下一职位 <b>【${nextRankInfo.name}】</b> 要求：
+              常规晋升 <b>【${nextRankInfo.name}】</b> 要求：
               境界达到 <b>${REALMS[rankInfo.reqRealm]?.name}境</b>，且宗门贡献 ≥ <b>${rankInfo.reqContrib}</b>（消耗贡献）。
             </div>
-            <button class="ink-btn primary" data-promote ${canPromote ? '' : 'disabled'}>申请晋升【${nextRankInfo.name}】</button>
+            <button class="ink-btn primary" data-promote ${canPromote ? '' : 'disabled'}>贡献晋升【${nextRankInfo.name}】</button>
           `
-              : `<div style="font-size:13px;color:var(--vermilion);font-weight:700;">✦ 你已登顶【${sectDef.name}】一代宗主，号令全宗！</div>`
+              : `<div style="font-size:13px;color:var(--vermilion);font-weight:700;">✦ 你已登顶【${sectDef.name}】一代宗主，统领全宗 ${sectMembers.length} 位门人！</div>`
           }
         </div>
         ${
@@ -147,7 +170,7 @@ export function openSectModal(save: SaveData, focusSectId: string | null, onRefr
         sectState.contribution -= rankInfo.reqContrib;
         sectState.rank = nextRankKey;
         AudioEngine.playBreakthrough();
-        addLog(save, `在【${sectDef.name}】大比中力压群雄，晋升为【${nextRankInfo.name}】！`);
+        addLog(save, `在【${sectDef.name}】晋升为【${nextRankInfo.name}】！`);
         SaveManager.save(save);
         showToast(`恭喜晋升【${nextRankInfo.name}】！月俸大幅提升！`, 3200);
         render();
@@ -165,6 +188,78 @@ export function openSectModal(save: SaveData, focusSectId: string | null, onRefr
         SaveManager.save(save);
         showToast(`宗门令生效：灵石 +${g}，修为 +${e}，星辰紫芝 ×2！`, 3400);
         render();
+      });
+    } else if (tab === 'roster') {
+      const pageSize = 12;
+      const totalPages = Math.max(1, Math.ceil(sectMembers.length / pageSize));
+      rosterPage = Math.max(0, Math.min(totalPages - 1, rosterPage));
+      const slice = sectMembers.slice(rosterPage * pageSize, (rosterPage + 1) * pageSize);
+
+      const cards = slice
+        .map((m) => {
+          const rLabel = SECT_RANK_INFO[m.sectRank || 'outer'].name;
+          const canChallengeMaster = m.sectRank === 'master' && sectState.rank !== 'master';
+          const canChallengeElder =
+            m.sectRank === 'elder' &&
+            sectState.rank !== 'elder' &&
+            sectState.rank !== 'master';
+          return `
+            <div class="item-card">
+              <div style="display:flex;gap:8px;align-items:center;">
+                ${createCultivatorSvg(m.school, m.gender, 38)}
+                <div style="flex:1;min-width:0;">
+                  <div class="i-head">
+                    <span>${m.name}</span>
+                    <span class="tag-pill">${rLabel}</span>
+                  </div>
+                  <div class="i-desc">${REALMS[m.realmIndex]?.name}境 · ${SCHOOL_LABEL[m.school]} · 好感 ${m.affinity}</div>
+                </div>
+              </div>
+              ${
+                canChallengeMaster
+                  ? `<button class="ink-btn primary" data-seize-master="${m.id}">宗门大比 · 挑战夺宗主</button>`
+                  : canChallengeElder
+                  ? `<button class="ink-btn jade" data-seize-elder="${m.id}">挑战夺长老位</button>`
+                  : ''
+              }
+            </div>
+          `;
+        })
+        .join('');
+
+      body.innerHTML = `
+        ${header}
+        <div class="list-grid">${cards}</div>
+        <div style="display:flex;justify-content:center;align-items:center;gap:12px;margin-top:10px;">
+          <button class="ink-btn ghost" data-rprev ${rosterPage <= 0 ? 'disabled' : ''}>上一页</button>
+          <span style="font-size:12px;">第 ${rosterPage + 1} / ${totalPages} 页（本宗共 ${sectMembers.length} 人）</span>
+          <button class="ink-btn ghost" data-rnext ${rosterPage >= totalPages - 1 ? 'disabled' : ''}>下一页</button>
+        </div>
+      `;
+
+      body.querySelector('[data-rprev]')?.addEventListener('click', () => {
+        rosterPage--;
+        render();
+      });
+      body.querySelector('[data-rnext]')?.addEventListener('click', () => {
+        rosterPage++;
+        render();
+      });
+      body.querySelectorAll('[data-seize-master]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const npc = sectMembers.find((x) => x.id === btn.getAttribute('data-seize-master'));
+          if (!npc) return;
+          backdrop.remove();
+          onStartSectChallenge(npc, 'master');
+        });
+      });
+      body.querySelectorAll('[data-seize-elder]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const npc = sectMembers.find((x) => x.id === btn.getAttribute('data-seize-elder'));
+          if (!npc) return;
+          backdrop.remove();
+          onStartSectChallenge(npc, 'elder');
+        });
       });
     } else if (tab === 'tasks') {
       const list = sectState.tasks
@@ -327,16 +422,19 @@ export function openSectModal(save: SaveData, focusSectId: string | null, onRefr
 }
 
 // ==========================================
-// 2. 八荒人际录 & NPC 社交生态弹窗
+// 2. 八荒人际录（支持 360+ NPC 分页、搜索、拜师与关系网）
 // ==========================================
 export function openSocialModal(
   save: SaveData,
   onStartNpcDuel: (npc: NpcEntity, lethal: boolean) => void,
   onRefresh: () => void
 ): void {
-  const { backdrop, body } = createModal('八荒人际录 · 仙途尘缘', onRefresh);
-  let filter: 'here' | 'all' | 'close' = 'here';
+  const { backdrop, body } = createModal('八荒人际录 · 三百六十路修士', onRefresh);
+  let filter: 'here' | 'sect' | 'close' | 'all' = 'here';
   let activeNpcId: string | null = null;
+  let searchQuery = '';
+  let realmFilter = -1;
+  let page = 0;
 
   const updateRelation = (npc: NpcEntity) => {
     if (npc.affinity <= -30) npc.relation = '仇敌';
@@ -345,30 +443,70 @@ export function openSocialModal(
   };
 
   const render = () => {
-    const npcs = (save.npcs || []).filter((n) => n.alive);
-    const list =
+    const allAlive = (save.npcs || []).filter((n) => n.alive);
+    const hereCount = allAlive.filter((n) => n.nodeId === save.currentNodeId).length;
+    const mySectId = save.sect?.sectId || null;
+    const sectCount = mySectId ? allAlive.filter((n) => n.sectId === mySectId).length : 0;
+
+    let list =
       filter === 'here'
-        ? npcs.filter((n) => n.nodeId === save.currentNodeId)
+        ? allAlive.filter((n) => n.nodeId === save.currentNodeId)
+        : filter === 'sect'
+        ? mySectId
+          ? allAlive.filter((n) => n.sectId === mySectId)
+          : []
         : filter === 'close'
-        ? npcs.filter((n) => n.relation !== '陌生')
-        : npcs;
+        ? allAlive.filter((n) => n.relation !== '陌生')
+        : allAlive;
+
+    if (searchQuery.trim()) {
+      const q = searchQuery.trim();
+      list = list.filter((n) => n.name.includes(q) || n.title.includes(q));
+    }
+    if (realmFilter >= 0) {
+      list = list.filter((n) => n.realmIndex === realmFilter);
+    }
+
+    const pageSize = 18;
+    const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+    page = Math.max(0, Math.min(totalPages - 1, page));
+    const pageSlice = list.slice(page * pageSize, (page + 1) * pageSize);
 
     const header = `
-      <div class="tabs">
-        <button class="tab-btn ${filter === 'here' ? 'active' : ''}" data-flt="here">当前同城修士 (${
-      npcs.filter((n) => n.nodeId === save.currentNodeId).length
-    })</button>
-        <button class="tab-btn ${filter === 'close' ? 'active' : ''}" data-flt="close">道侣/好友/仇敌</button>
-        <button class="tab-btn ${filter === 'all' ? 'active' : ''}" data-flt="all">八荒英杰榜 (${npcs.length})</button>
+      <div class="tabs" style="flex-wrap:wrap;margin-bottom:8px;">
+        <button class="tab-btn ${filter === 'here' ? 'active' : ''}" data-flt="here">同城修士 (${hereCount})</button>
+        <button class="tab-btn ${filter === 'sect' ? 'active' : ''}" data-flt="sect">本宗同门 (${sectCount})</button>
+        <button class="tab-btn ${filter === 'close' ? 'active' : ''}" data-flt="close">亲友/师徒/仇敌</button>
+        <button class="tab-btn ${filter === 'all' ? 'active' : ''}" data-flt="all">八荒英杰榜 (${allAlive.length})</button>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+        <input class="ink-input" id="npc-search" value="${searchQuery}" placeholder="搜索道号或宗门..." style="max-width:200px;padding:5px 9px;font-size:12px;" />
+        <select class="ink-input" id="npc-realm-flt" style="max-width:130px;padding:5px 8px;font-size:12px;">
+          <option value="-1" ${realmFilter === -1 ? 'selected' : ''}>全部境界</option>
+          ${REALMS.map((r) => `<option value="${r.index}" ${realmFilter === r.index ? 'selected' : ''}>${r.name}境</option>`).join('')}
+        </select>
+        <span style="font-size:11px;color:var(--ink-soft);">共筛选出 ${list.length} 位修士</span>
       </div>
     `;
 
-    const activeNpc = activeNpcId ? npcs.find((n) => n.id === activeNpcId) : null;
+    const activeNpc = activeNpcId ? allAlive.find((n) => n.id === activeNpcId) : null;
     const detailHtml = activeNpc
       ? (() => {
           const locName = save.mapNodes.find((x) => x.id === activeNpc.nodeId)?.name || '游历中';
           const realmName = REALMS[activeNpc.realmIndex]?.subNames[activeNpc.subStage] || '炼气前期';
-          const canBond = activeNpc.affinity >= 60 && activeNpc.relation !== '道侣' && activeNpc.relation !== '仇敌';
+          const npcPartner = activeNpc.partnerNpcId
+            ? allAlive.find((x) => x.id === activeNpc.partnerNpcId)
+            : null;
+          const canBond =
+            activeNpc.affinity >= 60 &&
+            activeNpc.relation !== '道侣' &&
+            activeNpc.relation !== '师父' &&
+            activeNpc.relation !== '仇敌';
+          const canMaster =
+            activeNpc.realmIndex > save.realmIndex &&
+            activeNpc.affinity >= 55 &&
+            activeNpc.relation !== '师父' &&
+            activeNpc.relation !== '仇敌';
           const canDual = activeNpc.relation === '道侣' || activeNpc.affinity >= 55;
           return `
             <div class="item-card" style="padding:12px;margin-bottom:12px;border-color:var(--vermilion);">
@@ -381,6 +519,11 @@ export function openSocialModal(
                   </div>
                   <div class="i-desc" style="margin-top:4px;">
                     境界：<b>${realmName}</b> · 流派：<b>${SCHOOL_LABEL[activeNpc.school]}</b> · 身份：${activeNpc.title} · 现居：${locName}
+                    ${
+                      npcPartner
+                        ? `<br/><span style="color:var(--vermilion);">❤ 已有道侣：${npcPartner.name}（${REALMS[npcPartner.realmIndex]?.name}境，动其必遭复仇！）</span>`
+                        : ''
+                    }
                   </div>
                 </div>
               </div>
@@ -388,6 +531,7 @@ export function openSocialModal(
                 <button class="ink-btn" data-act="chat">闲聊论道 (1日)</button>
                 <button class="ink-btn" data-act="gift" ${save.gold < 80 ? 'disabled' : ''}>赠礼 (80灵石)</button>
                 <button class="ink-btn jade" data-act="dual" ${canDual ? '' : 'disabled'}>双修共进 (5日)</button>
+                ${canMaster ? `<button class="ink-btn jade" data-act="apprentice">拜师学艺</button>` : ''}
                 ${
                   canBond
                     ? `<button class="ink-btn primary" data-act="partner">结为道侣</button>
@@ -404,18 +548,24 @@ export function openSocialModal(
       : '';
 
     const cardsHtml =
-      list.length === 0
-        ? `<p style="font-size:13px;color:var(--ink-soft);">此处暂无修士停留，可切换「八荒英杰榜」查看天下修士行踪。</p>`
-        : list
+      pageSlice.length === 0
+        ? `<p style="font-size:13px;color:var(--ink-soft);">当前筛选条件下暂无修士，可切换「八荒英杰榜」或调整筛选条件。</p>`
+        : pageSlice
             .map((n) => {
               const realmName = REALMS[n.realmIndex]?.name || '炼气';
               const locName = save.mapNodes.find((x) => x.id === n.nodeId)?.name || '游历';
               const relColor =
-                n.relation === '仇敌' ? 'var(--vermilion)' : n.relation === '道侣' ? '#b83b6e' : 'var(--jade)';
+                n.relation === '仇敌'
+                  ? 'var(--vermilion)'
+                  : n.relation === '道侣'
+                  ? '#b83b6e'
+                  : n.relation === '师父'
+                  ? '#c9922b'
+                  : 'var(--jade)';
               return `
                 <div class="item-card" style="cursor:pointer;" data-pick-npc="${n.id}">
                   <div style="display:flex;gap:8px;align-items:center;">
-                    ${createCultivatorSvg(n.school, n.gender, 40)}
+                    ${createCultivatorSvg(n.school, n.gender, 38)}
                     <div style="flex:1;min-width:0;">
                       <div class="i-head">
                         <span>${n.name} <small style="color:var(--ink-soft);">(${n.personality})</small></span>
@@ -433,12 +583,46 @@ export function openSocialModal(
             })
             .join('');
 
-    body.innerHTML = `${header}${detailHtml}<div class="list-grid">${cardsHtml}</div>`;
+    const pagerHtml =
+      totalPages > 1
+        ? `
+      <div style="display:flex;justify-content:center;align-items:center;gap:12px;margin-top:10px;">
+        <button class="ink-btn ghost" data-prev ${page <= 0 ? 'disabled' : ''}>上一页</button>
+        <span style="font-size:12px;">第 ${page + 1} / ${totalPages} 页</span>
+        <button class="ink-btn ghost" data-next ${page >= totalPages - 1 ? 'disabled' : ''}>下一页</button>
+      </div>
+    `
+        : '';
+
+    body.innerHTML = `${header}${detailHtml}<div class="list-grid">${cardsHtml}</div>${pagerHtml}`;
+
+    const searchEl = body.querySelector('#npc-search') as HTMLInputElement;
+    searchEl?.addEventListener('change', () => {
+      searchQuery = searchEl.value;
+      page = 0;
+      render();
+    });
+    const realmEl = body.querySelector('#npc-realm-flt') as HTMLSelectElement;
+    realmEl?.addEventListener('change', () => {
+      realmFilter = Number(realmEl.value);
+      page = 0;
+      render();
+    });
+
+    body.querySelector('[data-prev]')?.addEventListener('click', () => {
+      page--;
+      render();
+    });
+    body.querySelector('[data-next]')?.addEventListener('click', () => {
+      page++;
+      render();
+    });
 
     body.querySelectorAll('[data-flt]').forEach((btn) => {
       btn.addEventListener('click', () => {
         AudioEngine.playClick();
         filter = btn.getAttribute('data-flt') as typeof filter;
+        page = 0;
         render();
       });
     });
@@ -480,6 +664,12 @@ export function openSocialModal(
           AudioEngine.playBreakthrough();
           addLog(save, `与【${activeNpc.name}】双修五日，阴阳调和，修为暴涨 +${e}！`);
           showToast(`双修圆满！修为 +${e}，状态全满！`, 3000);
+        } else if (act === 'apprentice') {
+          activeNpc.relation = '师父';
+          AudioEngine.playBreakthrough();
+          addLog(save, `你行拜师大礼，拜【${activeNpc.title}·${activeNpc.name}】为师！`);
+          SaveManager.save(save);
+          showToast(`拜师成功！师父【${activeNpc.name}】每月将飞剑传功并有机会赐下秘籍！`, 3400);
         } else if (act === 'partner') {
           activeNpc.relation = '道侣';
           AudioEngine.playBreakthrough();
@@ -522,7 +712,7 @@ export function openSocialModal(
 }
 
 // ==========================================
-// 3. 八荒季度拍卖会（与 NPC 实时举牌竞价）
+// 3. 八荒季度拍卖会（与 360 位 NPC 实时举牌竞价）
 // ==========================================
 export function openAuctionModal(save: SaveData, onRefresh: () => void): void {
   const { body } = createModal('八荒仙城 · 季度拍卖会', onRefresh);

@@ -248,6 +248,14 @@ export class WorldMapView {
     }
     ctx.restore();
 
+    // 预统计每个地标当前在世 NPC 人数
+    const npcCountByNode = new Map<string, number>();
+    for (const npc of this.save.npcs || []) {
+      if (npc.alive) {
+        npcCountByNode.set(npc.nodeId, (npcCountByNode.get(npc.nodeId) || 0) + 1);
+      }
+    }
+
     // 渲染所有节点
     for (const node of nodes) {
       const style = NODE_COLORS[node.type] || NODE_COLORS.mountain;
@@ -287,6 +295,20 @@ export class WorldMapView {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(style.icon, node.x, node.y + 1);
+
+      const cnt = npcCountByNode.get(node.id) || 0;
+      if (cnt > 0) {
+        const badgeText = `${cnt}人`;
+        ctx.font = '700 10px sans-serif';
+        const bw = ctx.measureText(badgeText).width + 8;
+        ctx.fillStyle = '#b83b2a';
+        ctx.fillRect(node.x + 11, node.y - 23, bw, 15);
+        ctx.strokeStyle = '#f4efe2';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(node.x + 11, node.y - 23, bw, 15);
+        ctx.fillStyle = '#f4efe2';
+        ctx.fillText(badgeText, node.x + 11 + bw / 2, node.y - 15.5);
+      }
 
       ctx.font = '700 13px "Songti SC", serif';
       const tw = ctx.measureText(node.name).width + 14;
