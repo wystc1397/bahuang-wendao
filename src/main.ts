@@ -72,11 +72,17 @@ function renderTitleScreen(): void {
 
   const schools: { id: ElementSchool; label: string }[] = [
     { id: 'sword', label: '剑修·飞剑' },
-    { id: 'fire', label: '火修·灼烧' },
-    { id: 'thunder', label: '雷修·暴击' },
     { id: 'blade', label: '刀修·吸血' },
+    { id: 'spear', label: '枪修·破甲' },
+    { id: 'fist', label: '拳修·爆盾' },
+    { id: 'palm', label: '掌修·内伤' },
+    { id: 'finger', label: '指修·点穴' },
+    { id: 'fire', label: '火修·灼烧' },
+    { id: 'water', label: '水修·冰冻' },
+    { id: 'thunder', label: '雷修·暴击' },
     { id: 'wind', label: '风修·龙卷' },
     { id: 'wood', label: '木修·召唤' },
+    { id: 'earth', label: '土修·岩傀' },
   ];
 
   const draw = () => {
@@ -581,6 +587,11 @@ function startCombat(config: CombatConfig): void {
         </div>
         <div class="hud-group">
           <span class="hud-card" id="combat-wave-text" style="font-size:12px;font-weight:700;">${config.title}</span>
+          ${
+            save.equippedDomain
+              ? `<button class="ink-btn primary" id="btn-domain">法则领域</button>`
+              : ''
+          }
           <button class="ink-btn" id="btn-auto-atk">自动普攻: 关</button>
           <button class="ink-btn ghost" id="btn-retreat">撤退</button>
         </div>
@@ -640,6 +651,7 @@ function startCombat(config: CombatConfig): void {
   const cntHp = document.getElementById('cnt-hp-pill')!;
   const cntMp = document.getElementById('cnt-mp-pill')!;
   const btnAuto = document.getElementById('btn-auto-atk')!;
+  const btnDomain = document.getElementById('btn-domain') as HTMLButtonElement | null;
 
   const heroSchool = save.equipped.attack?.school || 'sword';
   const onHudUpdate = (hud: CombatHudSnapshot) => {
@@ -650,7 +662,7 @@ function startCombat(config: CombatConfig): void {
           <div class="bar-wrap" style="margin:0;">
             <span>体</span>
             <div class="bar-track" style="width:110px;"><div class="bar-fill bar-hp" style="width:${Math.round((hud.hp / hud.maxHp) * 100)}%"></div></div>
-            <span>${hud.hp}/${hud.maxHp}</span>
+            <span>${hud.hp}/${hud.maxHp}${hud.shield > 0 ? ` <b style="color:var(--gold);">盾+${hud.shield}</b>` : ''}</span>
           </div>
           <div class="bar-wrap">
             <span>灵</span>
@@ -660,6 +672,14 @@ function startCombat(config: CombatConfig): void {
         </div>
       </div>
     `;
+    if (btnDomain) {
+      btnDomain.disabled = hud.cdDomain > 0;
+      btnDomain.textContent = hud.domainActive
+        ? `${hud.domainName?.slice(0, 4)}·开启中`
+        : hud.cdDomain > 0
+        ? `领域 ${hud.cdDomain.toFixed(0)}s`
+        : `${hud.domainName?.slice(0, 4) || '法则领域'}`;
+    }
     waveEl.textContent = hud.waveText;
     cntHp.textContent = String(hud.hpPills);
     cntMp.textContent = String(hud.mpPills);
@@ -837,6 +857,10 @@ function startCombat(config: CombatConfig): void {
   btnAuto.addEventListener('click', () => {
     AudioEngine.playClick();
     combatEngine?.toggleAutoAttack();
+  });
+  btnDomain?.addEventListener('click', () => {
+    AudioEngine.unlock();
+    combatEngine?.triggerDomain();
   });
   document.getElementById('btn-retreat')?.addEventListener('click', () => {
     combatEngine?.retreat();

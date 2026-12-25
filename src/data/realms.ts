@@ -1,4 +1,4 @@
-import { AlchemyRecipe, ArtifactItem, ElementSchool, MaterialItem, RealmDef } from '../types/game';
+import { AlchemyRecipe, ArtifactItem, DomainDef, ElementSchool, MaterialItem, RealmDef } from '../types/game';
 
 export const REALMS: RealmDef[] = [
   {
@@ -442,6 +442,39 @@ export const RARITY_LABEL: Record<string, string> = {
   red: '仙品',
 };
 
+export const DOMAINS: DomainDef[] = [
+  {
+    id: 'domain_sword',
+    name: '万剑归元领域',
+    color: 'rgba(46, 139, 125, 0.22)',
+    desc: '开启 10 秒：全技能冷却缩减 45%，每秒自动召唤 4 柄飞剑斩击敌群！',
+  },
+  {
+    id: 'domain_fire',
+    name: '焚天烈焰领域',
+    color: 'rgba(217, 78, 40, 0.24)',
+    desc: '开启 10 秒：攻击力 +45%，全场妖兽持续遭受高额业火焚烧！',
+  },
+  {
+    id: 'domain_thunder',
+    name: '紫霄天罚领域',
+    color: 'rgba(107, 76, 230, 0.24)',
+    desc: '开启 10 秒：全攻击必定暴击，每 0.8 秒自动向最强妖兽降下紫霄神雷！',
+  },
+  {
+    id: 'domain_water',
+    name: '沧溟玄冰领域',
+    color: 'rgba(45, 111, 168, 0.24)',
+    desc: '开启 10 秒：全场敌人与敌方弹幕大幅减速 60%，走位如入无人之境！',
+  },
+  {
+    id: 'domain_wood',
+    name: '长生万木领域',
+    color: 'rgba(45, 134, 89, 0.22)',
+    desc: '开启 10 秒：每秒回复 8% 最大体力与灵力，瞬间召唤 3 只灵偶助战！',
+  },
+];
+
 export const SCHOOL_LABEL: Record<ElementSchool, string> = {
   sword: '剑修',
   fire: '火修',
@@ -449,4 +482,25 @@ export const SCHOOL_LABEL: Record<ElementSchool, string> = {
   blade: '刀修',
   wind: '风修',
   wood: '木修',
+  spear: '枪修',
+  fist: '拳修',
+  palm: '掌修',
+  finger: '指修',
+  water: '水修',
+  earth: '土修',
 };
+
+export const ALL_SCHOOLS: ElementSchool[] = [
+  'sword',
+  'blade',
+  'spear',
+  'fist',
+  'palm',
+  'finger',
+  'fire',
+  'water',
+  'thunder',
+  'wind',
+  'wood',
+  'earth',
+];

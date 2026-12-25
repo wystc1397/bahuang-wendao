@@ -1,4 +1,4 @@
-const CACHE_NAME = 'bahuang-wendao-v6';
+const CACHE_NAME = 'bahuang-wendao-v7';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

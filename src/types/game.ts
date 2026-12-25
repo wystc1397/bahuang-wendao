@@ -1,6 +1,27 @@
 export type Rarity = 'white' | 'green' | 'blue' | 'purple' | 'orange' | 'red';
 
-export type ElementSchool = 'sword' | 'fire' | 'thunder' | 'blade' | 'wind' | 'wood';
+export type ElementSchool =
+  | 'sword'
+  | 'fire'
+  | 'thunder'
+  | 'blade'
+  | 'wind'
+  | 'wood'
+  | 'spear'
+  | 'fist'
+  | 'palm'
+  | 'finger'
+  | 'water'
+  | 'earth';
+
+export type DomainId = 'domain_sword' | 'domain_fire' | 'domain_thunder' | 'domain_water' | 'domain_wood';
+
+export interface DomainDef {
+  id: DomainId;
+  name: string;
+  color: string;
+  desc: string;
+}
 
 export type SkillSlot =
   | 'attack'
@@ -103,6 +124,12 @@ export interface InnateTrait {
     bladeApt?: number;
     windApt?: number;
     woodApt?: number;
+    spearApt?: number;
+    fistApt?: number;
+    palmApt?: number;
+    fingerApt?: number;
+    waterApt?: number;
+    earthApt?: number;
     expPct?: number;
     cdReducePct?: number;
     startGold?: number;
@@ -114,10 +141,12 @@ export interface DestinyTrait {
   name: string;
   tag: string;
   desc: string;
+  reqDestinyId?: string; // 多阶进化前置（如双灵→三灵→四灵）
 }
 
 export interface SkillAffix {
   label: string;
+  locked?: boolean;
   cdReducePct?: number;
   damagePct?: number;
   extraProj?: number;
@@ -129,6 +158,13 @@ export interface SkillAffix {
   atkBonus?: number;
   defBonus?: number;
   lifestealPct?: number;
+  // 机制形态改变类红/橙词条
+  homing?: boolean;
+  splitCount?: number;
+  freeSpecialChance?: number;
+  motionCdOnSpecial?: number;
+  summonDmgPct?: number;
+  shieldCritBonus?: number;
 }
 
 export interface SkillItem {
@@ -323,6 +359,7 @@ export interface SaveData {
   skillBag: SkillItem[];
   equippedArtifact?: ArtifactItem;
   artifactBag?: ArtifactItem[];
+  equippedDomain?: DomainId;
   materials: InventoryMaterial[];
   mapNodes: MapNode[];
   currentNodeId: string;

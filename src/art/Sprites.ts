@@ -5,11 +5,17 @@ const SCHOOL_PALETTE: Record<
   { robe: string; trim: string; aura: string; weapon: string }
 > = {
   sword: { robe: '#233b3d', trim: '#7fd4c6', aura: 'rgba(46, 139, 125, 0.35)', weapon: '#2e8b7d' },
-  fire: { robe: '#47211b', trim: '#f5a623', aura: 'rgba(217, 78, 40, 0.38)', weapon: '#d94e28' },
-  thunder: { robe: '#29224a', trim: '#b8a9ff', aura: 'rgba(107, 76, 230, 0.38)', weapon: '#6b4ce6' },
   blade: { robe: '#3b1b1e', trim: '#e05347', aura: 'rgba(158, 31, 31, 0.38)', weapon: '#b83b2a' },
+  spear: { robe: '#2d2b3b', trim: '#f2c96b', aura: 'rgba(201, 146, 43, 0.36)', weapon: '#c9922b' },
+  fist: { robe: '#47331e', trim: '#f5b041', aura: 'rgba(217, 130, 40, 0.36)', weapon: '#c97822' },
+  palm: { robe: '#3d3422', trim: '#ffe082', aura: 'rgba(201, 162, 55, 0.36)', weapon: '#b8922b' },
+  finger: { robe: '#24233b', trim: '#ff96b8', aura: 'rgba(184, 59, 110, 0.36)', weapon: '#b83b6e' },
+  fire: { robe: '#47211b', trim: '#f5a623', aura: 'rgba(217, 78, 40, 0.38)', weapon: '#d94e28' },
+  water: { robe: '#1b344a', trim: '#7fd3ff', aura: 'rgba(45, 111, 168, 0.38)', weapon: '#2d6fa8' },
+  thunder: { robe: '#29224a', trim: '#b8a9ff', aura: 'rgba(107, 76, 230, 0.38)', weapon: '#6b4ce6' },
   wind: { robe: '#1f3b34', trim: '#82e6ca', aura: 'rgba(59, 166, 140, 0.35)', weapon: '#3ba68c' },
   wood: { robe: '#1f3a29', trim: '#8be0a4', aura: 'rgba(45, 134, 89, 0.35)', weapon: '#2d8659' },
+  earth: { robe: '#3d3328', trim: '#d6b47c', aura: 'rgba(148, 112, 62, 0.36)', weapon: '#8f6b32' },
 };
 
 // 生成水墨仙侠修士 SVG 头像/立绘（用于创角、HUD、人物面板、NPC 卡片）

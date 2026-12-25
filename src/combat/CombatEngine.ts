@@ -2,9 +2,10 @@ import { drawHeroSprite, drawMonsterSprite } from '../art/Sprites';
 import { AudioEngine } from '../core/AudioEngine';
 import { computePlayerStats, getMaterialCount } from '../core/GameState';
 import { getMonstersForRealm, MONSTERS } from '../data/monsters';
-import { REALMS, SCHOOL_LABEL } from '../data/realms';
+import { DOMAINS, REALMS, SCHOOL_LABEL } from '../data/realms';
 import { rollRandomSkill } from '../data/skills';
 import {
+  DomainId,
   ElementSchool,
   MonsterTemplate,
   PlayerStats,
@@ -43,12 +44,16 @@ export interface CombatResult {
 export interface CombatHudSnapshot {
   hp: number;
   maxHp: number;
+  shield: number;
   mp: number;
   maxMp: number;
   cdAttack: number;
   cdSpecial: number;
   cdMotion: number;
   cdUltimate: number;
+  cdDomain: number;
+  domainActive: boolean;
+  domainName?: string;
   ultCharge: number;
   ultNeed: number;
   ultReady: boolean;
@@ -81,7 +86,8 @@ interface Projectile {
   critBonus?: number;
   mpRestore?: number;
   lifestealPct?: number;
-  applyStatus?: 'bleed' | 'burn' | 'shock' | 'poison';
+  splitCount?: number;
+  applyStatus?: 'bleed' | 'burn' | 'shock' | 'poison' | 'armor_break' | 'chill' | 'internal';
   isSword?: boolean;
   isBlade?: boolean;
   isTornado?: boolean;
@@ -95,6 +101,7 @@ interface MinionEntity {
   fireCd: number;
   damage: number;
   radius: number;
+  kind?: 'wood' | 'earth' | 'ghost';
 }
 
 interface EnemyEntity {
@@ -115,6 +122,10 @@ interface EnemyEntity {
   poisonStacks: number;
   poisonTimer: number;
   poisonTick: number;
+  armorBreakStacks: number;
+  armorBreakTimer: number;
+  chillTimer: number;
+  internalStacks: number;
   hitFlash: number;
   aiTimer: number;
   aiPhase: number;
@@ -196,6 +207,7 @@ export class CombatEngine {
   private py = ARENA_H / 2 + 120;
   private aimAngle = -Math.PI / 2;
   private hp: number;
+  private shield = 0;
   private mp: number;
   private invulnTimer = 0;
   private hitFlash = 0;
@@ -206,6 +218,9 @@ export class CombatEngine {
   private cdSpecial = 0;
   private cdMotion = 0;
   private cdUltimate = 0;
+  private cdDomain = 0;
+  private domainActiveTimer = 0;
+  private domainTickTimer = 0;
   private ultCharge = 0;
   private readonly ultNeed = 8;
   private ultActiveTimer = 0;
@@ -219,6 +234,11 @@ export class CombatEngine {
   private pillCd = 0;
 
   private manaRainUsed = false;
+  private shieldSpiritUsed = false;
+  private critCounter = 0;
+  private killingIntentTimer = 0;
+  private starArrayTimer = 0;
+  private starArrayTick = 0;
   private xiaoliTimer = 0.8;
   private swordSpiritTimer = 1.6;
   private artifactTimer = 1.8;
@@ -310,22 +330,92 @@ export class CombatEngine {
     this.finishCombat(false);
   }
 
+  private consumeResource(mpCost: number): boolean {
+    if (this.mp >= mpCost) {
+      this.mp -= mpCost;
+      return true;
+    }
+    // 血灵入门：灵力不足时以血代蓝
+    if (this.hasDestiny('destiny_blood_mana') && this.hp > this.stats.maxHp * 0.12) {
+      const hpCost = Math.max(8, Math.round(this.stats.maxHp * 0.04));
+      this.hp = Math.max(1, this.hp - hpCost);
+      this.mp = 0;
+      this.spawnText(this.px, this.py - 32, `血灵 -${hpCost}`, '#b83b2a', 12);
+      return true;
+    }
+    this.spawnText(this.px, this.py - 28, '灵力不足', '#2d6fa8', 13);
+    return false;
+  }
+
+  public triggerDomain(): void {
+    if (this.paused || this.finished) return;
+    const domId = this.save.equippedDomain;
+    if (!domId || this.cdDomain > 0) return;
+    const def = DOMAINS.find((d) => d.id === domId);
+    if (!def) return;
+    this.cdDomain = 24;
+    this.domainActiveTimer = 10;
+    this.domainTickTimer = 0.2;
+    AudioEngine.playUltimate();
+    this.shake(0.3, 6);
+    this.spawnShockwave(this.px, this.py, 260, '#c9922b', 0.5);
+    this.ultBanner = { text: `法则领域 · ${def.name}`, color: '#c9922b', life: 1.5, maxLife: 1.5 };
+    if (domId === 'domain_wood') {
+      for (let i = 0; i < 3; i++) {
+        const a = (Math.PI * 2 * i) / 3;
+        this.spawnMinion(this.px + Math.cos(a) * 55, this.py + Math.sin(a) * 55, this.stats.atk * 1.1, 12, 'wood');
+      }
+    }
+  }
+
+  private getMindSpecialEffects() {
+    let summonDmgPct = 0;
+    let shieldCritBonus = 0;
+    let motionCdOnSpecial = 0;
+    const mindSlots = ['mind_hp', 'mind_mp', 'mind_atk', 'mind_def'] as const;
+    for (const s of mindSlots) {
+      const sk = this.save.equipped[s];
+      if (!sk) continue;
+      for (const a of sk.affixes) {
+        if (a.summonDmgPct) summonDmgPct += a.summonDmgPct;
+        if (a.shieldCritBonus) shieldCritBonus += a.shieldCritBonus;
+        if (a.motionCdOnSpecial) motionCdOnSpecial += a.motionCdOnSpecial;
+      }
+    }
+    return { summonDmgPct, shieldCritBonus, motionCdOnSpecial };
+  }
+
   public triggerSpecial(): void {
     if (this.paused || this.finished) return;
     const sk = this.save.equipped.special;
     if (!sk || this.cdSpecial > 0) return;
-    if (this.mp < sk.mpCost) {
-      this.spawnText(this.px, this.py - 28, '灵力不足', '#2d6fa8', 13);
-      return;
-    }
-    this.mp -= sk.mpCost;
+    if (!this.consumeResource(sk.mpCost)) return;
     this.cdSpecial = this.calcCooldown(sk);
     this.castSpecial(sk);
-    if (this.hasDestiny('destiny_double_cast') && Math.random() < 0.3) {
-      this.spawnText(this.px, this.py - 46, '双灵共生!', '#c9922b', 15);
-      setTimeout(() => {
-        if (!this.destroyed && !this.finished) this.castSpecial(sk);
-      }, 180);
+
+    // 心法词条：释放绝技缩减身法冷却
+    const mindEff = this.getMindSpecialEffects();
+    if (mindEff.motionCdOnSpecial > 0 && this.cdMotion > 0) {
+      this.cdMotion = Math.max(0, this.cdMotion * (1 - mindEff.motionCdOnSpecial));
+    }
+
+    // 双灵/三灵/四灵共生阶梯连发
+    const multiChance = this.hasDestiny('destiny_quad_cast')
+      ? 0.75
+      : this.hasDestiny('destiny_triple_cast')
+      ? 0.55
+      : this.hasDestiny('destiny_double_cast')
+      ? 0.3
+      : 0;
+    if (multiChance > 0 && Math.random() < multiChance) {
+      const extraTimes = this.hasDestiny('destiny_quad_cast') ? 3 : this.hasDestiny('destiny_triple_cast') ? 2 : 1;
+      const label = extraTimes === 3 ? '四灵共生!' : extraTimes === 2 ? '三灵共生!' : '双灵共生!';
+      this.spawnText(this.px, this.py - 46, label, '#c9922b', 15);
+      for (let t = 1; t <= extraTimes; t++) {
+        setTimeout(() => {
+          if (!this.destroyed && !this.finished) this.castSpecial(sk);
+        }, t * 180);
+      }
     }
   }
 
@@ -333,11 +423,7 @@ export class CombatEngine {
     if (this.paused || this.finished) return;
     const sk = this.save.equipped.motion;
     if (!sk || this.cdMotion > 0) return;
-    if (this.mp < sk.mpCost) {
-      this.spawnText(this.px, this.py - 28, '灵力不足', '#2d6fa8', 13);
-      return;
-    }
-    this.mp -= sk.mpCost;
+    if (!this.consumeResource(sk.mpCost)) return;
     let cd = this.calcCooldown(sk);
     if (this.hasDestiny('destiny_swift_step')) cd *= 0.8;
     this.cdMotion = cd;
@@ -353,11 +439,7 @@ export class CombatEngine {
       this.spawnText(this.px, this.py - 30, `神通充能 ${this.ultCharge}/${this.ultNeed}`, '#c9922b', 13);
       return;
     }
-    if (this.mp < sk.mpCost) {
-      this.spawnText(this.px, this.py - 28, '灵力不足', '#2d6fa8', 13);
-      return;
-    }
-    this.mp -= sk.mpCost;
+    if (!this.consumeResource(sk.mpCost)) return;
     this.ultCharge = 0;
     this.cdUltimate = this.calcCooldown(sk);
     this.ultSchool = sk.school;
@@ -370,19 +452,37 @@ export class CombatEngine {
     this.ultBanner = { text: `神通 · ${sk.name}`, color: '#b83b2a', life: 1.35, maxLife: 1.35 };
     this.spawnText(this.px, this.py - 45, `神通 · ${sk.name}!`, '#b83b2a', 20);
 
-    // 木修万木复苏立即召唤 4 只花妖
     if (sk.school === 'wood') {
       const m = this.calcSkillMetrics(sk);
       for (let i = 0; i < 4; i++) {
         const a = (Math.PI / 2) * i;
-        this.spawnMinion(this.px + Math.cos(a) * 55, this.py + Math.sin(a) * 55, m.damage * 0.75, 12);
+        this.spawnMinion(this.px + Math.cos(a) * 55, this.py + Math.sin(a) * 55, m.damage * 0.75, 12, 'wood');
       }
+    } else if (sk.school === 'fist' || sk.school === 'earth') {
+      this.addShield(Math.round(this.stats.maxHp * 0.35));
     }
 
-    if (this.hasDestiny('destiny_double_cast') && Math.random() < 0.3) {
-      this.ultActiveTimer += 2.2;
-      this.spawnText(this.px, this.py - 68, '双灵共生 · 延展!', '#c9922b', 15);
+    if (this.hasDestiny('destiny_star_array')) {
+      this.starArrayTimer = 6.5;
+      this.starArrayTick = 0.2;
+      this.spawnText(this.px, this.py - 68, '星耀尘寰 · 星阵展开!', '#c9922b', 15);
     }
+
+    const multiChance = this.hasDestiny('destiny_quad_cast')
+      ? 0.7
+      : this.hasDestiny('destiny_triple_cast')
+      ? 0.5
+      : this.hasDestiny('destiny_double_cast')
+      ? 0.3
+      : 0;
+    if (multiChance > 0 && Math.random() < multiChance) {
+      this.ultActiveTimer += this.hasDestiny('destiny_quad_cast') ? 4.0 : 2.2;
+      this.spawnText(this.px, this.py - 84, '灵光共生 · 神通延展!', '#c9922b', 15);
+    }
+  }
+
+  private addShield(amount: number): void {
+    this.shield = Math.min(this.stats.maxHp, this.shield + Math.max(0, Math.round(amount)));
   }
 
   public useHpPill(): void {
@@ -424,17 +524,24 @@ export class CombatEngine {
     });
     if (sk.slot === 'attack' && this.hasDestiny('destiny_wufa')) {
       reduce += 28;
+      if (this.hasDestiny('destiny_wufa_adv')) reduce += 22;
     }
-    return Math.max(0.14, sk.cooldown * (1 - Math.min(68, reduce) / 100));
+    if (this.domainActiveTimer > 0 && this.save.equippedDomain === 'domain_sword') {
+      reduce += 45;
+    }
+    return Math.max(0.11, sk.cooldown * (1 - Math.min(76, reduce) / 100));
   }
 
   private calcSkillMetrics(sk: SkillItem) {
     let dmgPct = 0;
     let extraProj = 0;
-    let pierce = 0;
+    let pierce = this.hasDestiny('destiny_pierce_heaven') ? 2 : 0;
     let mpRestore = 0;
     let critBonus = 0;
     let lifestealPct = 0;
+    let homing = false;
+    let splitCount = 0;
+    let freeSpecialChance = 0;
     for (const a of sk.affixes) {
       if (a.damagePct) dmgPct += a.damagePct;
       if (a.extraProj) extraProj += a.extraProj;
@@ -442,12 +549,28 @@ export class CombatEngine {
       if (a.mpRestore) mpRestore += a.mpRestore;
       if (a.critBonus) critBonus += a.critBonus;
       if (a.lifestealPct) lifestealPct += a.lifestealPct;
+      if (a.homing) homing = true;
+      if (a.splitCount) splitCount += a.splitCount;
+      if (a.freeSpecialChance) freeSpecialChance += a.freeSpecialChance;
+    }
+    const mindEff = this.getMindSpecialEffects();
+    if (mindEff.summonDmgPct > 0 && this.minions.length > 0) {
+      dmgPct += mindEff.summonDmgPct * this.minions.length;
+    }
+    if (mindEff.shieldCritBonus > 0 && this.shield > 0) {
+      critBonus += mindEff.shieldCritBonus;
     }
     let atk = this.stats.atk;
     if (this.hasDestiny('destiny_berserk') && this.hp < this.stats.maxHp * 0.45) {
       atk *= 1.3;
     }
-    // 刀修残血额外增伤
+    if (this.domainActiveTimer > 0 && this.save.equippedDomain === 'domain_fire') {
+      atk *= 1.45;
+    }
+    if (this.killingIntentTimer > 0) {
+      atk *= 1.25;
+      critBonus += 100;
+    }
     if (sk.school === 'blade') {
       const missingRatio = 1 - this.hp / this.stats.maxHp;
       atk *= 1 + missingRatio * 0.65;
@@ -459,6 +582,9 @@ export class CombatEngine {
       mpRestore,
       critBonus,
       lifestealPct,
+      homing,
+      splitCount,
+      freeSpecialChance,
     };
   }
 
@@ -475,10 +601,16 @@ export class CombatEngine {
     return best;
   }
 
-  private spawnMinion(x: number, y: number, damage: number, life = 10): void {
-    if (this.minions.length >= 8) this.minions.shift();
-    this.minions.push({ x, y, life, fireCd: 0.4, damage, radius: 13 });
-    this.spawnBurst(x, y, '#2d8659', 10);
+  private spawnMinion(
+    x: number,
+    y: number,
+    damage: number,
+    life = 10,
+    kind: 'wood' | 'earth' | 'ghost' = 'wood'
+  ): void {
+    if (this.minions.length >= 10) this.minions.shift();
+    this.minions.push({ x, y, life, fireCd: 0.4, damage, radius: kind === 'earth' ? 16 : 13, kind });
+    this.spawnBurst(x, y, kind === 'ghost' ? '#9b6ad6' : kind === 'earth' ? '#b88b4a' : '#2d8659', 10);
   }
 
   private updateAim(): void {
@@ -628,10 +760,10 @@ export class CombatEngine {
           isSword: true,
         });
       }
-    } else {
+    } else if (sk.school === 'wood') {
       // 木修：追踪青木毒刺
       AudioEngine.playClick();
-      const count = 1 + m.extraProj;
+      const count = (sk.templateId === 'wood_atk_feiye' ? 3 : 1) + m.extraProj;
       for (let i = 0; i < count; i++) {
         const a = angle + (i - (count - 1) / 2) * 0.18;
         this.projectiles.push({
@@ -648,12 +780,190 @@ export class CombatEngine {
           hitIds: new Set(),
           school: 'wood',
           homing: true,
+          splitCount: m.splitCount,
           critBonus: m.critBonus,
           mpRestore: m.mpRestore + 2,
           lifestealPct: m.lifestealPct,
           applyStatus: 'poison',
         });
       }
+    } else if (sk.school === 'spear') {
+      // 枪修：超长穿透破甲枪芒
+      AudioEngine.playSword();
+      const count = (sk.templateId === 'spear_atk_baihua' ? 3 : 1) + m.extraProj;
+      for (let i = 0; i < count; i++) {
+        const a = angle + (i - (count - 1) / 2) * 0.14;
+        this.projectiles.push({
+          x: this.px + Math.cos(a) * 20,
+          y: this.py + Math.sin(a) * 20,
+          vx: Math.cos(a) * 690,
+          vy: Math.sin(a) * 690,
+          radius: 10,
+          damage: m.damage,
+          fromPlayer: true,
+          color: '#c9922b',
+          life: 0.95,
+          pierce: 4 + m.pierce,
+          hitIds: new Set(),
+          school: 'spear',
+          homing: m.homing,
+          splitCount: m.splitCount,
+          critBonus: m.critBonus + 6,
+          mpRestore: m.mpRestore + 2,
+          lifestealPct: m.lifestealPct,
+          applyStatus: 'armor_break',
+          isSword: true,
+        });
+      }
+    } else if (sk.school === 'fist') {
+      // 拳修：崩山重拳 + 叠护盾
+      AudioEngine.playHit(true);
+      this.addShield(this.stats.maxHp * 0.03);
+      const count = (sk.templateId === 'fist_atk_dinghai' ? 2 : 1) + m.extraProj;
+      for (let i = 0; i < count; i++) {
+        const a = angle + (i - (count - 1) / 2) * 0.2;
+        this.projectiles.push({
+          x: this.px + Math.cos(a) * 20,
+          y: this.py + Math.sin(a) * 20,
+          vx: Math.cos(a) * 440,
+          vy: Math.sin(a) * 440,
+          radius: 17,
+          damage: m.damage,
+          fromPlayer: true,
+          color: '#c97822',
+          life: 0.52,
+          pierce: 2 + m.pierce,
+          hitIds: new Set(),
+          school: 'fist',
+          homing: m.homing,
+          splitCount: m.splitCount,
+          critBonus: m.critBonus + 8,
+          mpRestore: m.mpRestore + 2,
+          lifestealPct: m.lifestealPct,
+          applyStatus: 'armor_break',
+        });
+      }
+    } else if (sk.school === 'palm') {
+      // 掌修：绵密掌气波叠内伤
+      AudioEngine.playDash();
+      const count = (sk.templateId === 'palm_atk_paiyun' ? 3 : 1) + m.extraProj;
+      for (let i = 0; i < count; i++) {
+        const a = angle + (i - (count - 1) / 2) * 0.22;
+        this.projectiles.push({
+          x: this.px + Math.cos(a) * 18,
+          y: this.py + Math.sin(a) * 18,
+          vx: Math.cos(a) * 450,
+          vy: Math.sin(a) * 450,
+          radius: 14,
+          damage: m.damage,
+          fromPlayer: true,
+          color: '#b8922b',
+          life: 0.9,
+          pierce: 2 + m.pierce,
+          hitIds: new Set(),
+          school: 'palm',
+          homing: m.homing || sk.templateId === 'palm_atk_hanbing',
+          splitCount: m.splitCount,
+          critBonus: m.critBonus,
+          mpRestore: m.mpRestore + 2,
+          lifestealPct: m.lifestealPct,
+          applyStatus: 'internal',
+        });
+      }
+    } else if (sk.school === 'finger') {
+      // 指修：超远极速高会心穿透指芒
+      AudioEngine.playThunder();
+      const count = 1 + m.extraProj;
+      for (let i = 0; i < count; i++) {
+        const a = angle + (i - (count - 1) / 2) * 0.1;
+        this.projectiles.push({
+          x: this.px + Math.cos(a) * 18,
+          y: this.py + Math.sin(a) * 18,
+          vx: Math.cos(a) * 760,
+          vy: Math.sin(a) * 760,
+          radius: 7,
+          damage: m.damage,
+          fromPlayer: true,
+          color: '#b83b6e',
+          life: 1.0,
+          pierce: 3 + m.pierce,
+          hitIds: new Set(),
+          school: 'finger',
+          homing: m.homing || sk.templateId === 'finger_atk_kaimai',
+          splitCount: m.splitCount,
+          critBonus: m.critBonus + 22,
+          mpRestore: m.mpRestore + 2,
+          lifestealPct: m.lifestealPct,
+          applyStatus: 'shock',
+          isSword: true,
+        });
+      }
+    } else if (sk.school === 'water') {
+      // 水修：灵冰锥 / 玄水弹叠寒霜减速
+      AudioEngine.playClick();
+      const isCone = sk.templateId === 'water_atk_bingzhui';
+      const count = (isCone ? 3 : 1) + m.extraProj;
+      for (let i = 0; i < count; i++) {
+        const a = angle + (i - (count - 1) / 2) * 0.18;
+        this.projectiles.push({
+          x: this.px + Math.cos(a) * 18,
+          y: this.py + Math.sin(a) * 18,
+          vx: Math.cos(a) * 530,
+          vy: Math.sin(a) * 530,
+          radius: isCone ? 8 : 13,
+          damage: m.damage,
+          fromPlayer: true,
+          color: '#2d6fa8',
+          life: 1.1,
+          pierce: (isCone ? 1 : 0) + m.pierce,
+          hitIds: new Set(),
+          school: 'water',
+          homing: m.homing,
+          splitCount: m.splitCount,
+          explodeRadius: isCone ? undefined : 65,
+          critBonus: m.critBonus,
+          mpRestore: m.mpRestore + 2,
+          lifestealPct: m.lifestealPct,
+          applyStatus: 'chill',
+          isSword: isCone,
+        });
+      }
+    } else {
+      // 土修：陨石飞岩 / 裂地岩刺
+      AudioEngine.playFire();
+      const isSpike = sk.templateId === 'earth_atk_dici';
+      if (isSpike) this.addShield(this.stats.maxHp * 0.02);
+      const count = (isSpike ? 3 : 1) + m.extraProj;
+      for (let i = 0; i < count; i++) {
+        const a = angle + (i - (count - 1) / 2) * 0.2;
+        this.projectiles.push({
+          x: this.px + Math.cos(a) * 18,
+          y: this.py + Math.sin(a) * 18,
+          vx: Math.cos(a) * 440,
+          vy: Math.sin(a) * 440,
+          radius: isSpike ? 9 : 14,
+          damage: m.damage,
+          fromPlayer: true,
+          color: '#8f6b32',
+          life: 1.0,
+          pierce: (isSpike ? 2 : 0) + m.pierce,
+          hitIds: new Set(),
+          school: 'earth',
+          homing: m.homing,
+          splitCount: m.splitCount,
+          explodeRadius: isSpike ? undefined : 65,
+          critBonus: m.critBonus,
+          mpRestore: m.mpRestore + 2,
+          lifestealPct: m.lifestealPct,
+          applyStatus: 'chill',
+        });
+      }
+    }
+
+    // 神词条：普攻概率免费触发一次绝技！
+    if (m.freeSpecialChance > 0 && this.save.equipped.special && Math.random() < m.freeSpecialChance) {
+      this.spawnText(this.px, this.py - 42, '灵犀触发绝技!', '#c9922b', 13);
+      this.castSpecial(this.save.equipped.special);
     }
   }
 
@@ -763,15 +1073,126 @@ export class CombatEngine {
           isTornado: true,
         });
       }
-    } else {
-      // 木修：唤灵花妖
+    } else if (sk.school === 'wood') {
       AudioEngine.playClick();
       const count = 2 + m.extraProj;
       for (let i = 0; i < count; i++) {
         const a = angle + (i - (count - 1) / 2) * 0.8;
-        this.spawnMinion(this.px + Math.cos(a) * 48, this.py + Math.sin(a) * 48, m.damage * 0.72, 11);
+        this.spawnMinion(this.px + Math.cos(a) * 48, this.py + Math.sin(a) * 48, m.damage * 0.72, 11, 'wood');
       }
       this.spawnText(this.px, this.py - 34, `唤灵花妖 ×${count}!`, '#2d8659', 15);
+    } else if (sk.school === 'spear') {
+      AudioEngine.playSword();
+      const count = 6 + m.extraProj;
+      for (let i = 0; i < count; i++) {
+        const a = angle + (i - (count - 1) / 2) * 0.14;
+        this.projectiles.push({
+          x: this.px + Math.cos(a) * 20,
+          y: this.py + Math.sin(a) * 20,
+          vx: Math.cos(a) * 720,
+          vy: Math.sin(a) * 720,
+          radius: 12,
+          damage: m.damage,
+          fromPlayer: true,
+          color: '#c9922b',
+          life: 1.1,
+          pierce: 6 + m.pierce,
+          hitIds: new Set(),
+          school: 'spear',
+          critBonus: m.critBonus + 18,
+          applyStatus: 'armor_break',
+          isSword: true,
+        });
+      }
+    } else if (sk.school === 'fist') {
+      AudioEngine.playHit(true);
+      this.shake(0.24, 6);
+      if (sk.templateId === 'fist_sp_jingang') {
+        this.addShield(this.stats.maxHp * 0.22);
+      }
+      const shieldBonus = this.shield * 1.2;
+      this.spawnShockwave(this.px, this.py, 195, '#c97822', 0.36);
+      this.spawnBurst(this.px, this.py, '#f5b041', 26);
+      for (const e of [...this.enemies]) {
+        if (Math.hypot(e.x - this.px, e.y - this.py) <= 195 + e.radius) {
+          this.damageEnemy(e, m.damage + shieldBonus, 'fist', m.critBonus + 12, m.lifestealPct);
+        }
+      }
+    } else if (sk.school === 'palm') {
+      AudioEngine.playDash();
+      this.shake(0.2, 5);
+      this.spawnShockwave(this.px, this.py, 210, '#b8922b', 0.38);
+      for (const e of [...this.enemies]) {
+        const bonus = 1 + e.internalStacks * 0.35;
+        if (Math.hypot(e.x - this.px, e.y - this.py) <= 210 || e.internalStacks > 0) {
+          this.damageEnemy(e, m.damage * bonus, 'palm', m.critBonus, m.lifestealPct);
+          e.internalStacks = 0;
+        }
+      }
+    } else if (sk.school === 'finger') {
+      AudioEngine.playThunder();
+      const strongest = [...this.enemies].sort((a, b) => b.hp - a.hp)[0];
+      const count = 5 + m.extraProj;
+      for (let i = 0; i < count; i++) {
+        const t = strongest || this.enemies[i % Math.max(1, this.enemies.length)];
+        const a = t ? Math.atan2(t.y - this.py, t.x - this.px) + (i - 2) * 0.06 : angle;
+        this.projectiles.push({
+          x: this.px,
+          y: this.py,
+          vx: Math.cos(a) * 780,
+          vy: Math.sin(a) * 780,
+          radius: 8,
+          damage: m.damage,
+          fromPlayer: true,
+          color: '#b83b6e',
+          life: 1.0,
+          pierce: 2 + m.pierce,
+          hitIds: new Set(),
+          school: 'finger',
+          homing: true,
+          splitCount: sk.templateId === 'finger_sp_youming' ? 2 : m.splitCount,
+          critBonus: 80,
+          isSword: true,
+        });
+      }
+    } else if (sk.school === 'water') {
+      AudioEngine.playClick();
+      this.shake(0.2, 4);
+      const t = this.getNearestEnemy();
+      const cx = t ? t.x : this.px + Math.cos(angle) * 140;
+      const cy = t ? t.y : this.py + Math.sin(angle) * 140;
+      this.spawnShockwave(cx, cy, 165, '#2d6fa8', 0.38);
+      this.spawnBurst(cx, cy, '#7fd3ff', 24);
+      for (const e of [...this.enemies]) {
+        if (Math.hypot(e.x - cx, e.y - cy) <= 165 || e.chillTimer > 0) {
+          this.damageEnemy(e, m.damage * (e.chillTimer > 0 ? 1.35 : 1), 'water', m.critBonus, m.lifestealPct);
+          e.chillTimer = 4.0;
+        }
+      }
+    } else {
+      // 土修绝技：唤灵石傀 / 天外陨星
+      AudioEngine.playFire();
+      this.addShield(this.stats.maxHp * 0.15);
+      if (sk.templateId === 'earth_sp_kuilei') {
+        for (let i = 0; i < 2; i++) {
+          this.spawnMinion(this.px + (i === 0 ? -45 : 45), this.py, m.damage * 0.85, 13, 'earth');
+        }
+        this.spawnText(this.px, this.py - 34, '唤灵石傀 ×2!', '#8f6b32', 15);
+      } else {
+        for (let k = 0; k < 4; k++) {
+          const e = this.enemies[k % Math.max(1, this.enemies.length)];
+          const tx = e ? e.x : this.px + Math.cos(angle) * 140;
+          const ty = e ? e.y : this.py + Math.sin(angle) * 140;
+          this.spawnShockwave(tx, ty, 105, '#8f6b32', 0.35);
+          this.spawnBurst(tx, ty, '#d6b47c', 16);
+          for (const other of [...this.enemies]) {
+            if (Math.hypot(other.x - tx, other.y - ty) <= 105) {
+              this.damageEnemy(other, m.damage, 'earth', m.critBonus);
+              other.chillTimer = 2.5;
+            }
+          }
+        }
+      }
     }
   }
 
@@ -908,7 +1329,10 @@ export class CombatEngine {
     this.lightningBolts.push({ points: pts, color, width, life: 0.22, maxLife: 0.22 });
   }
 
-  private applyStatus(e: EnemyEntity, status: 'bleed' | 'burn' | 'shock' | 'poison'): void {
+  private applyStatus(
+    e: EnemyEntity,
+    status: 'bleed' | 'burn' | 'shock' | 'poison' | 'armor_break' | 'chill' | 'internal'
+  ): void {
     if (status === 'bleed') {
       e.bleedStacks = Math.min(8, e.bleedStacks + 1);
       e.bleedTimer = 5;
@@ -919,6 +1343,16 @@ export class CombatEngine {
     } else if (status === 'poison') {
       e.poisonStacks = Math.min(8, e.poisonStacks + 1);
       e.poisonTimer = 5.5;
+      this.ultCharge = Math.min(this.ultNeed, this.ultCharge + 0.5);
+    } else if (status === 'armor_break') {
+      e.armorBreakStacks = Math.min(6, e.armorBreakStacks + 1);
+      e.armorBreakTimer = 5.5;
+      this.ultCharge = Math.min(this.ultNeed, this.ultCharge + 0.5);
+    } else if (status === 'chill') {
+      e.chillTimer = 3.2;
+      this.ultCharge = Math.min(this.ultNeed, this.ultCharge + 0.5);
+    } else if (status === 'internal') {
+      e.internalStacks = Math.min(8, e.internalStacks + 1);
       this.ultCharge = Math.min(this.ultNeed, this.ultCharge + 0.5);
     } else if (status === 'shock') {
       this.ultCharge = Math.min(this.ultNeed, this.ultCharge + 0.6);
@@ -933,14 +1367,35 @@ export class CombatEngine {
     extraLifesteal = 0
   ): boolean {
     if (e.hp <= 0) return false;
-    const isCrit = Math.random() * 100 < this.stats.crit + critBonus;
-    const dmg = Math.max(1, Math.round(rawDmg * (isCrit ? 1.65 : 1) * (0.93 + Math.random() * 0.14)));
+    const forceCrit =
+      this.killingIntentTimer > 0 ||
+      (this.domainActiveTimer > 0 && this.save.equippedDomain === 'domain_thunder');
+    const isCrit = forceCrit || Math.random() * 100 < this.stats.crit + critBonus;
+    const armorMult = 1 + e.armorBreakStacks * 0.1;
+    const dmg = Math.max(
+      1,
+      Math.round(rawDmg * armorMult * (isCrit ? 1.65 : 1) * (0.93 + Math.random() * 0.14))
+    );
     e.hp -= dmg;
     e.hitFlash = 0.1;
     AudioEngine.playHit(isCrit);
 
     if (isCrit) {
       this.ultCharge = Math.min(this.ultNeed, this.ultCharge + 1);
+      if (this.hasDestiny('destiny_killing_intent') && this.killingIntentTimer <= 0) {
+        this.critCounter++;
+        if (this.critCounter >= 8) {
+          this.critCounter = 0;
+          this.killingIntentTimer = 5.0;
+          this.spawnText(this.px, this.py - 52, '杀心骤起 · 5秒必暴!', '#b83b2a', 17);
+        }
+      }
+      if (this.hasDestiny('destiny_thunder_god') && Math.random() < 0.2) {
+        this.spawnLightningLine(e.x, e.y - 200, e.x, e.y, '#c7b8ff', 3);
+        const zDmg = Math.round(this.stats.atk * 1.35);
+        e.hp -= zDmg;
+        this.spawnText(e.x, e.y - e.radius - 20, `神雷 ${zDmg}`, '#6b4ce6', 13);
+      }
     }
 
     const totalLifesteal = extraLifesteal + (this.hasDestiny('destiny_blood_demon') ? 0.09 : 0);
@@ -1000,6 +1455,11 @@ export class CombatEngine {
     if (e.tpl.dropHerbId && (e.tpl.isBoss || Math.random() < 0.35)) {
       this.addDrop(e.tpl.dropHerbId, e.tpl.isBoss ? 2 : 1);
     }
+    // 鬼修入门：斩杀妖兽复活为幽魂助战！
+    if (this.hasDestiny('destiny_ghost_summon')) {
+      this.spawnMinion(e.x, e.y, this.stats.atk * 0.85, 12, 'ghost');
+      this.spawnText(e.x, e.y - 24, '幽魂起!', '#9b6ad6', 13);
+    }
     this.enemies = this.enemies.filter((x) => x.id !== e.id);
     if (this.enemies.length === 0) {
       if (this.currentWave < this.totalWaves) {
@@ -1020,12 +1480,31 @@ export class CombatEngine {
     if (this.hasDestiny('destiny_berserk') && this.hp < this.stats.maxHp * 0.45) {
       dmg = Math.round(dmg * 0.8);
     }
+    // 护盾优先吸收伤害
+    if (this.shield > 0) {
+      const absorbed = Math.min(this.shield, dmg);
+      this.shield -= absorbed;
+      dmg -= absorbed;
+      if (dmg <= 0) {
+        this.invulnTimer = 0.25;
+        this.spawnText(this.px, this.py - 28, `盾挡 ${absorbed}`, '#c9922b', 13);
+        return;
+      }
+    }
     this.hp = Math.max(0, this.hp - dmg);
     this.invulnTimer = 0.42;
     this.hitFlash = 0.2;
     this.shake(0.18, 6);
     AudioEngine.playHit(false);
     this.spawnText(this.px, this.py - 28, `-${dmg}`, '#b83b2a', 16);
+
+    // 盾灵入门：首次血量低于 28% 瞬间生成 60% 绝境铁盾
+    if (!this.shieldSpiritUsed && this.hasDestiny('destiny_shield_spirit') && this.hp > 0 && this.hp < this.stats.maxHp * 0.28) {
+      this.shieldSpiritUsed = true;
+      this.addShield(this.stats.maxHp * 0.6);
+      this.spawnShockwave(this.px, this.py, 140, '#c9922b', 0.4);
+      this.spawnText(this.px, this.py - 48, '盾灵护体!', '#c9922b', 18);
+    }
     if (this.hp <= 0) {
       this.finishCombat(false);
     }
@@ -1042,6 +1521,12 @@ export class CombatEngine {
         blade: '#9e1f1f',
         wind: '#3ba68c',
         wood: '#2d8659',
+        spear: '#c9922b',
+        fist: '#c97822',
+        palm: '#b8922b',
+        finger: '#b83b6e',
+        water: '#2d6fa8',
+        earth: '#8f6b32',
       };
       const npcTpl: MonsterTemplate = {
         id: dn.id,
@@ -1105,6 +1590,10 @@ export class CombatEngine {
       poisonStacks: 0,
       poisonTimer: 0,
       poisonTick: 0,
+      armorBreakStacks: 0,
+      armorBreakTimer: 0,
+      chillTimer: 0,
+      internalStacks: 0,
       hitFlash: 0,
       aiTimer: 1.0 + Math.random() * 0.8,
       aiPhase: 0,
@@ -1234,10 +1723,78 @@ export class CombatEngine {
     this.cdSpecial = Math.max(0, this.cdSpecial - dt);
     this.cdMotion = Math.max(0, this.cdMotion - dt);
     this.cdUltimate = Math.max(0, this.cdUltimate - dt);
+    this.cdDomain = Math.max(0, this.cdDomain - dt);
+    this.killingIntentTimer = Math.max(0, this.killingIntentTimer - dt);
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.hitFlash = Math.max(0, this.hitFlash - dt);
     this.pillCd = Math.max(0, this.pillCd - dt);
     this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+
+    // 长生仙体：每秒自然回复 1.2% 最大体力
+    if (this.hasDestiny('destiny_immortal_body')) {
+      this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.012 * dt);
+    }
+
+    // 化神法则领域持续效果
+    if (this.domainActiveTimer > 0) {
+      this.domainActiveTimer -= dt;
+      this.domainTickTimer -= dt;
+      if (this.domainTickTimer <= 0 && this.enemies.length > 0) {
+        const dom = this.save.equippedDomain;
+        if (dom === 'domain_sword') {
+          this.domainTickTimer = 0.85;
+          for (let i = 0; i < 4; i++) {
+            const t = this.enemies[i % this.enemies.length];
+            const a = Math.atan2(t.y - this.py, t.x - this.px);
+            this.projectiles.push({
+              x: this.px,
+              y: this.py,
+              vx: Math.cos(a) * 650,
+              vy: Math.sin(a) * 650,
+              radius: 9,
+              damage: this.stats.atk * 1.1,
+              fromPlayer: true,
+              color: '#2e8b7d',
+              life: 1.0,
+              pierce: 2,
+              hitIds: new Set(),
+              school: 'sword',
+              isSword: true,
+            });
+          }
+        } else if (dom === 'domain_fire') {
+          this.domainTickTimer = 0.7;
+          for (const e of [...this.enemies]) {
+            this.damageEnemy(e, this.stats.atk * 0.75, 'fire', 10);
+          }
+        } else if (dom === 'domain_thunder') {
+          this.domainTickTimer = 0.8;
+          const top = [...this.enemies].sort((a, b) => b.hp - a.hp)[0];
+          if (top) this.spawnThunderBolt(top.x, top.y, this.stats.atk * 1.8, 100, false);
+        } else if (dom === 'domain_water') {
+          this.domainTickTimer = 0.5;
+          for (const e of this.enemies) e.chillTimer = Math.max(e.chillTimer, 1.5);
+        } else if (dom === 'domain_wood') {
+          this.domainTickTimer = 1.0;
+          this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.08));
+          this.mp = Math.min(this.stats.maxMp, this.mp + Math.round(this.stats.maxMp * 0.08));
+        }
+      }
+    }
+
+    // 星耀尘寰旋转星阵
+    if (this.starArrayTimer > 0) {
+      this.starArrayTimer -= dt;
+      this.starArrayTick -= dt;
+      if (this.starArrayTick <= 0 && this.enemies.length > 0) {
+        this.starArrayTick = 0.9;
+        this.spawnShockwave(this.px, this.py, 260, '#c9922b', 0.35);
+        for (const e of [...this.enemies]) {
+          this.damageEnemy(e, this.stats.atk * 0.75, 'fire', 10);
+          e.chillTimer = Math.max(e.chillTimer, 1.2);
+        }
+      }
+    }
 
     this.mp = Math.min(this.stats.maxMp, this.mp + (7 + this.stats.maxMp * 0.03) * dt);
 
@@ -1343,26 +1900,29 @@ export class CombatEngine {
       }
     }
 
-    // 剑灵入门
+    // 剑灵入门 / 剑灵进阶
     if (this.hasDestiny('destiny_sword_spirit') && this.enemies.length > 0) {
       this.swordSpiritTimer -= dt;
       if (this.swordSpiritTimer <= 0) {
-        this.swordSpiritTimer = 2.4;
-        for (let i = 0; i < 4; i++) {
-          const a = (Math.PI / 2) * i + this.lastTs * 0.001;
+        const adv = this.hasDestiny('destiny_sword_spirit_adv');
+        this.swordSpiritTimer = adv ? 1.6 : 2.4;
+        const cnt = adv ? 8 : 4;
+        for (let i = 0; i < cnt; i++) {
+          const a = ((Math.PI * 2) / cnt) * i + this.lastTs * 0.001;
           this.projectiles.push({
             x: this.px,
             y: this.py,
-            vx: Math.cos(a) * 440,
-            vy: Math.sin(a) * 440,
+            vx: Math.cos(a) * (adv ? 520 : 440),
+            vy: Math.sin(a) * (adv ? 520 : 440),
             radius: 9,
-            damage: this.stats.atk * 0.9,
+            damage: this.stats.atk * (adv ? 1.25 : 0.9),
             fromPlayer: true,
-            color: '#2e8b7d',
-            life: 1.1,
+            color: adv ? '#c9922b' : '#2e8b7d',
+            life: 1.2,
             pierce: 2,
             hitIds: new Set(),
             school: 'sword',
+            homing: adv,
             isSword: true,
           });
         }
@@ -1537,7 +2097,16 @@ export class CombatEngine {
         if (e.poisonTimer <= 0) e.poisonStacks = 0;
       }
 
-      this.updateEnemyAI(e, dt);
+      if (e.armorBreakTimer > 0) {
+        e.armorBreakTimer -= dt;
+        if (e.armorBreakTimer <= 0) e.armorBreakStacks = 0;
+      }
+      if (e.chillTimer > 0) {
+        e.chillTimer -= dt;
+      }
+
+      const aiDt = e.chillTimer > 0 ? dt * 0.48 : dt;
+      this.updateEnemyAI(e, aiDt);
 
       if (Math.hypot(e.x - this.px, e.y - this.py) < e.radius + 15) {
         this.damagePlayer(e.tpl.atk);
@@ -1557,8 +2126,10 @@ export class CombatEngine {
           p.vy += (Math.sin(desired) * spd - p.vy) * Math.min(1, dt * 8);
         }
       }
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      const speedFactor =
+        !p.fromPlayer && this.domainActiveTimer > 0 && this.save.equippedDomain === 'domain_water' ? 0.4 : 1;
+      p.x += p.vx * dt * speedFactor;
+      p.y += p.vy * dt * speedFactor;
 
       if (p.life <= 0 || p.x < -40 || p.x > ARENA_W + 40 || p.y < -40 || p.y > ARENA_H + 40) {
         this.projectiles.splice(i, 1);
@@ -1581,6 +2152,31 @@ export class CombatEngine {
             this.damageEnemy(e, dmg, p.school || 'sword', p.critBonus || 0, p.lifestealPct || 0);
             if (p.applyStatus) this.applyStatus(e, p.applyStatus);
             if (p.mpRestore) this.mp = Math.min(this.stats.maxMp, this.mp + p.mpRestore);
+
+            // 神词条：命中分裂子弹幕
+            if (p.splitCount && p.splitCount > 0) {
+              const baseA = Math.atan2(p.vy, p.vx);
+              for (let s = 0; s < p.splitCount; s++) {
+                const sa = baseA + (s === 0 ? 0.55 : -0.55);
+                this.projectiles.push({
+                  x: p.x,
+                  y: p.y,
+                  vx: Math.cos(sa) * 520,
+                  vy: Math.sin(sa) * 520,
+                  radius: Math.max(6, p.radius * 0.7),
+                  damage: p.damage * 0.55,
+                  fromPlayer: true,
+                  color: p.color,
+                  life: 0.65,
+                  pierce: 0,
+                  hitIds: new Set([e.id]),
+                  school: p.school,
+                  homing: true,
+                  isSword: p.isSword,
+                });
+              }
+              p.splitCount = 0;
+            }
 
             if (p.explodeRadius) {
               this.spawnBurst(p.x, p.y, '#d94e28', 10);
@@ -1975,6 +2571,15 @@ export class CombatEngine {
       }
     }
 
+    // 护盾金色光圈
+    if (this.shield > 0) {
+      ctx.beginPath();
+      ctx.arc(this.px, this.py, 28, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(201, 146, 43, 0.85)';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
     // 主角（水墨仙侠修士立绘精灵）
     drawHeroSprite(
       ctx,
@@ -2154,15 +2759,20 @@ export class CombatEngine {
   private pushHud(): void {
     const boss = this.enemies.find((e) => e.tpl.isBoss);
     const mastery = this.hasDestiny('destiny_mastery');
+    const domDef = this.save.equippedDomain ? DOMAINS.find((d) => d.id === this.save.equippedDomain) : undefined;
     this.onHudUpdate({
       hp: Math.round(this.hp),
       maxHp: this.stats.maxHp,
+      shield: Math.round(this.shield),
       mp: Math.round(this.mp),
       maxMp: this.stats.maxMp,
       cdAttack: this.cdAttack,
       cdSpecial: this.cdSpecial,
       cdMotion: this.cdMotion,
       cdUltimate: this.cdUltimate,
+      cdDomain: this.cdDomain,
+      domainActive: this.domainActiveTimer > 0,
+      domainName: domDef?.name,
       ultCharge: Math.floor(this.ultCharge),
       ultNeed: this.ultNeed,
       ultReady: this.cdUltimate <= 0 && (mastery || this.ultCharge >= this.ultNeed),
@@ -2272,6 +2882,8 @@ export class CombatEngine {
       this.triggerSpecial();
     } else if (e.code === 'KeyR' || e.code === 'KeyK') {
       this.triggerUltimate();
+    } else if (e.code === 'KeyQ') {
+      this.triggerDomain();
     } else if (e.code === 'Digit1') {
       this.useHpPill();
     } else if (e.code === 'Digit2') {

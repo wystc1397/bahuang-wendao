@@ -13,15 +13,17 @@ import {
 import { SaveManager } from '../core/SaveManager';
 import {
   ALCHEMY_RECIPES,
+  ALL_SCHOOLS,
   ARTIFACT_TEMPLATES,
+  DOMAINS,
   MATERIALS,
   RARITY_LABEL,
   REALMS,
   SCHOOL_LABEL,
 } from '../data/realms';
-import { refineSkillItem, rollRandomSkill } from '../data/skills';
+import { promoteSkillRealm, refineSkillItem, rollRandomSkill } from '../data/skills';
 import { DESTINY_TRAITS, rollDestinies } from '../data/traits';
-import { AdventureEvent, SaveData, SkillItem, SkillSlot } from '../types/game';
+import { AdventureEvent, DomainId, SaveData, SkillItem, SkillSlot } from '../types/game';
 import { showToast } from './Toast';
 
 const SLOT_NAME: Record<SkillSlot, string> = {
@@ -63,9 +65,22 @@ function createModal(title: string, onClose: () => void): { backdrop: HTMLDivEle
 function renderSkillCardHtml(
   sk: SkillItem,
   actionButtonsHtml: string,
-  extraText = ''
+  extraText = '',
+  lockSlot?: SkillSlot
 ): string {
-  const affixes = sk.affixes.map((a) => `<div class="i-affix">· ${a.label}</div>`).join('');
+  const affixes = sk.affixes
+    .map((a, idx) => {
+      if (lockSlot) {
+        return `<div class="i-affix" style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+          <span>· ${a.label}</span>
+          <button class="ink-btn ghost" style="padding:1px 5px;font-size:10px;" data-toggle-lock="${lockSlot}:${idx}">${
+          a.locked ? '已锁🔒' : '锁定'
+        }</button>
+        </div>`;
+      }
+      return `<div class="i-affix">· ${a.label}</div>`;
+    })
+    .join('');
   const reqName = REALMS[sk.realmReq]?.name || '炼气';
   return `
     <div class="item-card rarity-${sk.rarity}">
@@ -82,7 +97,7 @@ function renderSkillCardHtml(
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:6px;flex-wrap:wrap;">
         <span style="font-size:11px;color:var(--ink-soft);">${extraText}</span>
-        <div style="display:flex;gap:5px;">${actionButtonsHtml}</div>
+        <div style="display:flex;gap:5px;flex-wrap:wrap;">${actionButtonsHtml}</div>
       </div>
     </div>
   `;
@@ -147,13 +162,39 @@ export function openCharacterModal(
           <span><b>冷却缩减</b>：${stats.cdReducePct}%</span>
           <span><b>悟性</b>：${stats.comprehension}</span>
           <span><b>幸运</b>：${stats.luck}</span>
-          <span><b>六道资质（剑/火/雷/刀/风/木）</b>：${stats.aptitude.sword}/${stats.aptitude.fire}/${stats.aptitude.thunder}/${stats.aptitude.blade}/${stats.aptitude.wind}/${stats.aptitude.wood}</span>
+          <span><b>十二大道资质</b>：${ALL_SCHOOLS.map((sc) => `${SCHOOL_LABEL[sc].slice(0, 1)}${stats.aptitude[sc]}`).join(' ')}</span>
+        </div>
+        <h4 style="margin:6px 0;">化神法则领域 ${save.realmIndex >= 6 ? '（已解锁，点击切换）' : '（化神境解锁）'}</h4>
+        <div class="list-grid" style="margin-bottom:10px;">
+          ${DOMAINS.map((d) => {
+            const active = save.equippedDomain === d.id;
+            const locked = save.realmIndex < 6;
+            return `
+              <div class="item-card" style="${active ? 'border-color:var(--vermilion);' : ''}">
+                <div class="i-head"><span>${d.name}</span>${active ? '<span class="tag-pill">已装备</span>' : ''}</div>
+                <div class="i-desc">${d.desc}</div>
+                <button class="ink-btn ${active ? 'jade' : 'primary'}" data-pick-domain="${d.id}" ${
+              locked || active ? 'disabled' : ''
+            }>${locked ? '需化神境' : active ? '当前领域' : '修习此域'}</button>
+              </div>
+            `;
+          }).join('')}
         </div>
         <h4 style="margin:6px 0;">先天气运</h4>
         <div class="trait-grid">${traitHtml}</div>
         <h4 style="margin:10px 0 6px;">逆天改命</h4>
         <div class="trait-grid">${destinyHtml}</div>
       `;
+      body.querySelectorAll('[data-pick-domain]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          if (save.realmIndex < 6) return;
+          save.equippedDomain = btn.getAttribute('data-pick-domain') as DomainId;
+          AudioEngine.playBreakthrough();
+          SaveManager.save(save);
+          showToast('已切换化神法则领域！战斗中可主动释放！');
+          render();
+        });
+      });
     } else if (tab === 'skills') {
       const equippedSlots: SkillSlot[] = [
         'attack',
@@ -171,12 +212,21 @@ export function openCharacterModal(
           if (!sk) {
             return `<div class="item-card"><div class="i-head"><span>${SLOT_NAME[slot]}</span><span style="color:var(--ink-soft);">未装备</span></div><div class="i-desc">可在琅琊阁购买或斩杀妖兽获取。</div></div>`;
           }
-          const refineCost = 40 + (sk.refineCount || 0) * 20;
-          return renderSkillCardHtml(
-            sk,
-            `<button class="ink-btn jade" data-refine-eq="${slot}" ${daoEssence < refineCost ? 'disabled' : ''}>参悟洗炼 (${refineCost}道韵)</button>`,
-            `已参悟 ${sk.refineCount || 0} 次`
-          );
+          const lockedCnt = sk.affixes.filter((a) => a.locked).length;
+          const refineCost = 40 + (sk.refineCount || 0) * 20 + lockedCnt * 35;
+          const canPromote = sk.realmReq < save.realmIndex;
+          const promoteDao = 80 + save.realmIndex * 40;
+          const btns = `
+            <button class="ink-btn jade" data-refine-eq="${slot}" ${daoEssence < refineCost ? 'disabled' : ''}>参悟洗炼 (${refineCost}道韵)</button>
+            ${
+              canPromote
+                ? `<button class="ink-btn primary" data-promote-eq="${slot}" ${
+                    daoEssence < promoteDao ? 'disabled' : ''
+                  }>升阶至${REALMS[save.realmIndex]?.name} (${promoteDao}道韵)</button>`
+                : ''
+            }
+          `;
+          return renderSkillCardHtml(sk, btns, `已参悟 ${sk.refineCount || 0} 次`, slot);
         })
         .join('');
 
@@ -204,12 +254,49 @@ export function openCharacterModal(
         <div class="list-grid">${bagHtml}</div>
       `;
 
+      body.querySelectorAll('[data-toggle-lock]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const [slot, idxStr] = btn.getAttribute('data-toggle-lock')!.split(':');
+          const sk = save.equipped[slot as SkillSlot];
+          if (!sk) return;
+          const idx = Number(idxStr);
+          const af = sk.affixes[idx];
+          if (!af) return;
+          const lockedCnt = sk.affixes.filter((x) => x.locked).length;
+          if (!af.locked && lockedCnt >= 2) {
+            showToast('单本功法最多锁定 2 条词条');
+            return;
+          }
+          af.locked = !af.locked;
+          AudioEngine.playClick();
+          SaveManager.save(save);
+          render();
+        });
+      });
+
+      body.querySelectorAll('[data-promote-eq]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const slot = btn.getAttribute('data-promote-eq') as SkillSlot;
+          const sk = save.equipped[slot];
+          if (!sk || sk.realmReq >= save.realmIndex) return;
+          const cost = 80 + save.realmIndex * 40;
+          if ((save.daoEssence || 0) < cost) return;
+          save.daoEssence = (save.daoEssence || 0) - cost;
+          promoteSkillRealm(sk, save.realmIndex);
+          AudioEngine.playBreakthrough();
+          SaveManager.save(save);
+          showToast(`【${sk.name}】成功升阶至【${REALMS[save.realmIndex]?.name}期】，极品词条悉数保留！`, 3200);
+          render();
+        });
+      });
+
       body.querySelectorAll('[data-refine-eq]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const slot = btn.getAttribute('data-refine-eq') as SkillSlot;
           const sk = save.equipped[slot];
           if (!sk) return;
-          const cost = 40 + (sk.refineCount || 0) * 20;
+          const lockedCnt = sk.affixes.filter((a) => a.locked).length;
+          const cost = 40 + (sk.refineCount || 0) * 20 + lockedCnt * 35;
           if ((save.daoEssence || 0) < cost) return;
           save.daoEssence = (save.daoEssence || 0) - cost;
           const res = refineSkillItem(sk, stats.comprehension);

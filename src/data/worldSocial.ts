@@ -1,4 +1,4 @@
-import { ARTIFACT_TEMPLATES, MATERIALS, REALMS } from './realms';
+import { ALL_SCHOOLS, ARTIFACT_TEMPLATES, MATERIALS, REALMS } from './realms';
 import { rollRandomSkill } from './skills';
 import {
   AuctionLot,
@@ -25,9 +25,9 @@ export const SECTS: SectDef[] = [
     id: 'sect_cuiwei',
     name: '翠微木阁',
     region: '永宁州',
-    schoolFocus: ['wood', 'sword'],
+    schoolFocus: ['wood', 'water'],
     nodeId: 'sect_node_cuiwei',
-    desc: '隐于青翠灵谷的长生木灵宗门，擅御花妖灵偶与清心剑诀。',
+    desc: '隐于青翠灵谷的长生木水宗门，擅御花妖灵偶与玄冰控场。',
     color: '#2d8659',
   },
   // 华封州 (2)
@@ -35,18 +35,18 @@ export const SECTS: SectDef[] = [
     id: 'sect_lieyang',
     name: '烈阳刀门',
     region: '华封州',
-    schoolFocus: ['blade', 'fire'],
+    schoolFocus: ['blade', 'fist'],
     nodeId: 'sect_node_lieyang',
-    desc: '华封州豪迈武修大宗，以霸烈血刀与烈焰战意威震八方。',
+    desc: '华封州豪迈武修大宗，以霸烈血刀与崩山重拳威震八方。',
     color: '#a83226',
   },
   {
     id: 'sect_zidian',
     name: '紫电雷宗',
     region: '华封州',
-    schoolFocus: ['thunder', 'wind'],
+    schoolFocus: ['thunder', 'spear'],
     nodeId: 'sect_node_zidian',
-    desc: '立于华封雷峰之巅的法修圣地，门人皆修疾风紫雷之术。',
+    desc: '立于华封雷峰之巅的圣地，门人皆修疾风紫雷与破甲长枪。',
     color: '#5a3ec8',
   },
   // 云陌州 (2)
@@ -54,18 +54,18 @@ export const SECTS: SectDef[] = [
     id: 'sect_fentian',
     name: '焚天炎谷',
     region: '云陌州',
-    schoolFocus: ['fire', 'blade'],
+    schoolFocus: ['fire', 'earth'],
     nodeId: 'sect_node_fentian',
-    desc: '云陌州霸道火刀圣地，门人行事张狂，崇尚极致爆发与嗜血战意。',
+    desc: '云陌州霸道火土圣地，熔岩陨石焚天煮海，巨岩傀儡镇压八荒。',
     color: '#c94c28',
   },
   {
     id: 'sect_wanhua',
     name: '万花灵宗',
     region: '云陌州',
-    schoolFocus: ['wood', 'thunder'],
+    schoolFocus: ['palm', 'finger'],
     nodeId: 'sect_node_wanhua',
-    desc: '云陌州灵秀仙门，兼具万木复苏生机与天雷诛邪之威。',
+    desc: '云陌州灵秀绝学仙门，兼具排云神掌与一阳点穴绝技。',
     color: '#348c6f',
   },
   // 慕仙洲 (2)
@@ -139,7 +139,7 @@ const FEMALE_NAMES = [
   '青禾', '绛珠', '初雪', '婉清', '微澜', '霜华', '映雪', '寒梅', '画扇', '朝露',
 ];
 const PERSONALITIES: NpcPersonality[] = ['仁善', '狂傲', '孤僻', '邪魅', '护短', '潇洒'];
-const SCHOOLS: ElementSchool[] = ['sword', 'fire', 'thunder', 'blade', 'wind', 'wood'];
+const SCHOOLS: ElementSchool[] = ALL_SCHOOLS;
 
 const TOWN_NODES = [
   'town_xinyue',

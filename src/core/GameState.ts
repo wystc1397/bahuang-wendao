@@ -1,5 +1,5 @@
 import { MONTHLY_BUFFS } from '../data/events';
-import { ARTIFACT_TEMPLATES, MATERIALS, REALMS } from '../data/realms';
+import { ALL_SCHOOLS, ARTIFACT_TEMPLATES, MATERIALS, REALMS } from '../data/realms';
 import { createStarterLoadout, rollRandomSkill } from '../data/skills';
 import {
   generateAuctionLots,
@@ -23,10 +23,12 @@ import { generateYongningMap } from '../world/MapGenerator';
 import { SaveManager } from './SaveManager';
 
 export function migrateSave(save: SaveData): SaveData {
-  save.version = 3;
-  if (!save.baseAptitude.blade) save.baseAptitude.blade = 16 + Math.floor(Math.random() * 14);
-  if (!save.baseAptitude.wind) save.baseAptitude.wind = 16 + Math.floor(Math.random() * 14);
-  if (!save.baseAptitude.wood) save.baseAptitude.wood = 16 + Math.floor(Math.random() * 14);
+  save.version = 4;
+  for (const sc of ALL_SCHOOLS) {
+    if (typeof save.baseAptitude[sc] !== 'number') {
+      save.baseAptitude[sc] = 16 + Math.floor(Math.random() * 14);
+    }
+  }
   if (typeof save.daoEssence !== 'number') save.daoEssence = 120;
   if (!save.artifactBag) save.artifactBag = [];
 
@@ -65,14 +67,10 @@ export function createNewSave(
   school: ElementSchool,
   traits: InnateTrait[]
 ): SaveData {
-  const baseAptitude: Record<ElementSchool, number> = {
-    sword: 15 + Math.floor(Math.random() * 14) + (school === 'sword' ? 18 : 0),
-    fire: 15 + Math.floor(Math.random() * 14) + (school === 'fire' ? 18 : 0),
-    thunder: 15 + Math.floor(Math.random() * 14) + (school === 'thunder' ? 18 : 0),
-    blade: 15 + Math.floor(Math.random() * 14) + (school === 'blade' ? 18 : 0),
-    wind: 15 + Math.floor(Math.random() * 14) + (school === 'wind' ? 18 : 0),
-    wood: 15 + Math.floor(Math.random() * 14) + (school === 'wood' ? 18 : 0),
-  };
+  const baseAptitude = {} as Record<ElementSchool, number>;
+  for (const sc of ALL_SCHOOLS) {
+    baseAptitude[sc] = 15 + Math.floor(Math.random() * 14) + (school === sc ? 18 : 0);
+  }
 
   let startGold = 200;
   traits.forEach((t) => {
@@ -201,14 +199,10 @@ export function computePlayerStats(save: SaveData): PlayerStats {
   let cdReducePct = 0;
   let expPct = 0;
 
-  const aptitude: Record<ElementSchool, number> = {
-    sword: save.baseAptitude.sword || 18,
-    fire: save.baseAptitude.fire || 18,
-    thunder: save.baseAptitude.thunder || 18,
-    blade: save.baseAptitude.blade || 18,
-    wind: save.baseAptitude.wind || 18,
-    wood: save.baseAptitude.wood || 18,
-  };
+  const aptitude = {} as Record<ElementSchool, number>;
+  for (const sc of ALL_SCHOOLS) {
+    aptitude[sc] = save.baseAptitude[sc] || 18;
+  }
 
   let hpPct = 0;
   let mpPct = 0;
@@ -232,6 +226,12 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     if (e.bladeApt) aptitude.blade += e.bladeApt;
     if (e.windApt) aptitude.wind += e.windApt;
     if (e.woodApt) aptitude.wood += e.woodApt;
+    if (e.spearApt) aptitude.spear += e.spearApt;
+    if (e.fistApt) aptitude.fist += e.fistApt;
+    if (e.palmApt) aptitude.palm += e.palmApt;
+    if (e.fingerApt) aptitude.finger += e.fingerApt;
+    if (e.waterApt) aptitude.water += e.waterApt;
+    if (e.earthApt) aptitude.earth += e.earthApt;
     if (e.cdReducePct) cdReducePct += e.cdReducePct;
     if (e.expPct) expPct += e.expPct;
   }
@@ -275,6 +275,13 @@ export function computePlayerStats(save: SaveData): PlayerStats {
   if (save.destinies.includes('destiny_enlightenment')) {
     expPct += 0.35;
     crit += 10;
+  }
+  if (save.destinies.includes('destiny_pierce_heaven')) {
+    atkPct += 0.15;
+  }
+  if (save.destinies.includes('destiny_immortal_body')) {
+    hpPct += 0.3;
+    defPct += 0.25;
   }
 
   if (save.monthlyBuff?.expPct) {
