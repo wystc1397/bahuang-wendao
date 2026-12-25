@@ -320,6 +320,39 @@ export const MATERIALS: Record<string, MaterialItem> = {
     desc: '突破时额外消耗可成就「天道/一品」完美突破，额外获得 +16% 全属性永久加成！',
     price: 920,
   },
+  // 本命法宝双轨养成材料（抽卡掉落 + 打怪掉落）
+  mat_artifact_sand: {
+    id: 'mat_artifact_sand',
+    name: '器灵砂',
+    rarity: 'blue',
+    category: 'treasure',
+    desc: '抽卡祈愿附赠的灵砂，用于提升本命法宝等级（Lv.1 → Lv.80）。',
+    price: 45,
+  },
+  mat_star_crystal: {
+    id: 'mat_star_crystal',
+    name: '星辉玄晶',
+    rarity: 'purple',
+    category: 'treasure',
+    desc: '抽出 SR/SSR 或满命溢出获得的珍稀星晶，可用于法宝高阶升级与突破。',
+    price: 160,
+  },
+  mat_beast_spirit: {
+    id: 'mat_beast_spirit',
+    name: '妖兽器魄',
+    rarity: 'purple',
+    category: 'treasure',
+    desc: '斩杀八荒妖兽与山海经 Boss 掉落的精魄，本命法宝每 20 级突破必备！',
+    price: 220,
+  },
+  mat_jade_bundle: {
+    id: 'mat_jade_bundle',
+    name: '仙缘玉匣（+160仙缘玉）',
+    rarity: 'orange',
+    category: 'treasure',
+    desc: '城镇宝阁每月限购，开启直接获得 160 枚仙缘玉（1 次祈愿机会）。',
+    price: 680,
+  },
 };
 
 export const ARTIFACT_TEMPLATES: ArtifactItem[] = [

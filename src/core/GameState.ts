@@ -1,4 +1,5 @@
 import { MONTHLY_BUFFS } from '../data/events';
+import { createDefaultGachaState, getArtifactTemplate } from '../data/gachaArtifacts';
 import { ALL_SCHOOLS, ARTIFACT_TEMPLATES, MATERIALS, REALMS } from '../data/realms';
 import { createStarterLoadout, rollRandomSkill } from '../data/skills';
 import {
@@ -58,6 +59,51 @@ export function migrateSave(save: SaveData): SaveData {
     save.auctionLots = generateAuctionLots(save.realmIndex);
     save.auctionMonth = save.year * 12 + save.month;
   }
+  // 阶段 5 抽卡法宝系统迁移（兼容老存档并无损迁移旧法宝）
+  if (typeof save.immortalJade !== 'number') {
+    save.immortalJade = 1600; // 赠送开局十连仙缘玉
+  }
+  if (!save.ownedArtifacts) {
+    save.ownedArtifacts = [];
+    const legacyMap: Record<string, string> = {
+      art_huangji: 'ssr_xuanyuan',
+      art_lianyaohu: 'ssr_lianyao',
+      art_haotian: 'sr_haotian',
+      art_bihai: 'sr_dinghai',
+    };
+    const oldList = [
+      ...(save.equippedArtifact ? [save.equippedArtifact] : []),
+      ...(save.artifactBag || []),
+    ];
+    for (const old of oldList) {
+      const mappedId = legacyMap[old.id];
+      if (mappedId && !save.ownedArtifacts.some((x) => x.id === mappedId)) {
+        save.ownedArtifacts.push({
+          id: mappedId,
+          level: Math.min(80, Math.max(1, (old.level || 1) * 10)),
+          ascension: Math.min(3, Math.floor((old.level || 1) / 2)),
+          constellation: 0,
+          shards: 0,
+        });
+      }
+    }
+  }
+  if (!save.artifactLoadout) {
+    save.artifactLoadout = [
+      save.ownedArtifacts[0]?.id || null,
+      save.ownedArtifacts[1]?.id || null,
+      save.ownedArtifacts[2]?.id || null,
+    ];
+  }
+  if (typeof save.activeArtifactSlot !== 'number') {
+    save.activeArtifactSlot = 0;
+  }
+  if (!save.gacha) {
+    save.gacha = createDefaultGachaState();
+  }
+  if (!save.minigames) {
+    save.minigames = { snakeBest: 0, sudokuCleared: 0, matchBest: 0, claimedMilestones: [] };
+  }
   return save;
 }
 
@@ -101,6 +147,12 @@ export function createNewSave(
     equipped: createStarterLoadout(school),
     skillBag: [],
     artifactBag: [],
+    immortalJade: 1600,
+    ownedArtifacts: [],
+    artifactLoadout: [null, null, null],
+    activeArtifactSlot: 0,
+    gacha: createDefaultGachaState(),
+    minigames: { snakeBest: 0, sudokuCleared: 0, matchBest: 0, claimedMilestones: [] },
     materials: [
       { id: 'pill_hp_1', count: 5 },
       { id: 'pill_mp_1', count: 4 },
@@ -148,6 +200,9 @@ export function generateShopStock(realmIndex: number, monthKey: number): ShopSto
     { id: 'pill_exp_1', count: 6, price: MATERIALS.pill_exp_1.price },
     { id: 'herb_qingling', count: 10, price: MATERIALS.herb_qingling.price },
     { id: 'herb_chiyan', count: 6, price: MATERIALS.herb_chiyan.price },
+    { id: 'mat_artifact_sand', count: 25, price: MATERIALS.mat_artifact_sand.price },
+    { id: 'mat_beast_spirit', count: 6, price: MATERIALS.mat_beast_spirit.price },
+    { id: 'mat_jade_bundle', count: 3, price: MATERIALS.mat_jade_bundle.price },
     { id: 'mat_foundation_qi', count: 2, price: MATERIALS.mat_foundation_qi.price },
   ];
   if (realmIndex >= 1) {
@@ -258,13 +313,49 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     }
   }
 
-  // 法宝静态加成
-  if (save.equippedArtifact) {
-    const lv = save.equippedArtifact.level || 1;
-    atkPct += (lv - 1) * 0.05;
-    hpPct += (lv - 1) * 0.05;
-    if (save.equippedArtifact.effectType === 'crit_beam') {
-      crit += 12 + (lv - 1) * 2;
+  // 当前激活本命法宝（抽卡体系）等级 + 突破 + 命座被动加成
+  const activeId = save.artifactLoadout?.[save.activeArtifactSlot || 0];
+  const activeOwned = activeId ? save.ownedArtifacts?.find((a) => a.id === activeId) : undefined;
+  const activeTpl = activeOwned ? getArtifactTemplate(activeOwned.id) : undefined;
+  if (activeOwned && activeTpl) {
+    const lvScale = 1 + (activeOwned.level - 1) * 0.025 + activeOwned.ascension * 0.15;
+    atkPct += activeTpl.baseAtkPct * lvScale;
+    hpPct += activeTpl.baseHpPct * lvScale;
+    if (activeTpl.effectType === 'xuanyuan_sword' && activeOwned.constellation >= 5) {
+      atkPct += 0.18;
+      crit += 10;
+    }
+    if (activeTpl.effectType === 'donghuang_bell' && activeOwned.constellation >= 5) {
+      hpPct += 0.22;
+      defPct += 0.2;
+    }
+    if (activeTpl.effectType === 'lianyao_pot' && activeOwned.constellation >= 5) {
+      atkPct += 0.16;
+      hpPct += 0.14;
+    }
+    if (activeTpl.effectType === 'shennong_cauldron' && activeOwned.constellation >= 5) {
+      hpPct += 0.24;
+      cdReducePct += 10;
+    }
+    if (activeTpl.effectType === 'haotian_eye') {
+      crit += 10 + (activeOwned.constellation >= 5 ? 10 : 0);
+      if (activeOwned.constellation >= 5) atkPct += 0.12;
+    }
+    if (activeTpl.effectType === 'huntian_silk' && activeOwned.constellation >= 5) {
+      atkPct += 0.12;
+      speedPct += 0.12;
+    }
+    if (activeTpl.effectType === 'fantian_seal' && activeOwned.constellation >= 5) {
+      atkPct += 0.12;
+      hpPct += 0.12;
+    }
+    if (activeTpl.effectType === 'dinghai_pearl' && activeOwned.constellation >= 5) {
+      hpPct += 0.16;
+      defPct += 0.12;
+    }
+    if (activeTpl.grade === 'R' && activeOwned.constellation >= 5) {
+      atkPct += 0.08;
+      hpPct += 0.08;
     }
   }
 

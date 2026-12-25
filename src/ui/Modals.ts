@@ -564,8 +564,7 @@ export function openTownModal(save: SaveData, townName: string, onRefresh: () =>
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
         <div class="tabs" style="margin:0;border:none;padding:0;">
           <button class="tab-btn ${tab === 'library' ? 'active' : ''}" data-tab="library">琅琊阁</button>
-          <button class="tab-btn ${tab === 'market' ? 'active' : ''}" data-tab="market">坊市</button>
-          <button class="tab-btn ${tab === 'artifact' ? 'active' : ''}" data-tab="artifact">宝阁(法宝)</button>
+          <button class="tab-btn ${tab === 'market' ? 'active' : ''}" data-tab="market">坊市/宝阁材</button>
           <button class="tab-btn ${tab === 'inn' ? 'active' : ''}" data-tab="inn">客栈</button>
         </div>
         <div class="tag-pill" style="font-size:13px;">灵石：<b>${save.gold}</b></div>
@@ -628,10 +627,15 @@ export function openTownModal(save: SaveData, townName: string, onRefresh: () =>
           if (!entry || entry.count <= 0 || save.gold < entry.price) return;
           save.gold -= entry.price;
           entry.count -= 1;
-          addMaterial(save, id, 1);
+          if (id === 'mat_jade_bundle') {
+            save.immortalJade = (save.immortalJade || 0) + 160;
+            showToast('开启仙缘玉匣，获得仙缘玉 +160！');
+          } else {
+            addMaterial(save, id, 1);
+            showToast(`购得 ${MATERIALS[id].name}`);
+          }
           AudioEngine.playClick();
           SaveManager.save(save);
-          showToast(`购得 ${MATERIALS[id].name}`);
           render();
         });
       });

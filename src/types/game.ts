@@ -184,6 +184,65 @@ export interface SkillItem {
   refineCount?: number;
 }
 
+export type ArtifactGrade = 'R' | 'SR' | 'SSR';
+
+export interface ArtifactTemplate {
+  id: string;
+  name: string;
+  grade: ArtifactGrade;
+  rarity: Rarity;
+  desc: string;
+  effectType:
+    | 'xuanyuan_sword'
+    | 'donghuang_bell'
+    | 'lianyao_pot'
+    | 'shennong_cauldron'
+    | 'haotian_eye'
+    | 'huntian_silk'
+    | 'fantian_seal'
+    | 'dinghai_pearl'
+    | 'qingfeng_box'
+    | 'juling_gourd'
+    | 'xuantie_mirror'
+    | 'yinlei_talisman';
+  constellations: [string, string, string, string, string, string];
+  baseCooldown: number;
+  baseAtkPct: number;
+  baseHpPct: number;
+}
+
+export interface OwnedArtifact {
+  id: string;
+  level: number; // 1..80
+  ascension: number; // 0..3（每20级突破一次）
+  constellation: number; // 0..6 命座
+  shards: number; // 待点亮的本命器印数量
+}
+
+export interface GachaRecord {
+  time: number;
+  artifactId: string;
+  name: string;
+  grade: ArtifactGrade;
+  isUp?: boolean;
+}
+
+export interface GachaState {
+  pitySSR: number; // 0..89（74起软保底，90必出SSR）
+  pitySR: number; // 0..9（10必出SR+）
+  guaranteedUp: boolean; // 大保底标记
+  upTargetId: string; // 自选/当期UP的SSR ID
+  totalPulls: number;
+  history: GachaRecord[];
+}
+
+export interface MinigameStats {
+  snakeBest: number;
+  sudokuCleared: number;
+  matchBest: number;
+  claimedMilestones: string[];
+}
+
 export interface ArtifactItem {
   id: string;
   name: string;
@@ -359,6 +418,13 @@ export interface SaveData {
   skillBag: SkillItem[];
   equippedArtifact?: ArtifactItem;
   artifactBag?: ArtifactItem[];
+  // 阶段 5 新增：仙缘玉抽卡本命法宝系统
+  immortalJade?: number; // 仙缘玉（160玉=1抽，1600玉=十连）
+  ownedArtifacts?: OwnedArtifact[];
+  artifactLoadout?: (string | null)[]; // 3 个出战切换槽 [主战, 备用1, 备用2]
+  activeArtifactSlot?: number; // 当前激活槽位 0..2
+  gacha?: GachaState;
+  minigames?: MinigameStats;
   equippedDomain?: DomainId;
   materials: InventoryMaterial[];
   mapNodes: MapNode[];

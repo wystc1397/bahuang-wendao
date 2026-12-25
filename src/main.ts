@@ -30,7 +30,9 @@ import {
   openSettingsModal,
   openTownModal,
 } from './ui/Modals';
+import { openArtifactVaultModal, openGachaModal } from './ui/GachaModals';
 import { openGlobalMapModal } from './ui/GlobalMapModal';
+import { openMinigameHubModal } from './ui/MinigameModals';
 import { openAuctionModal, openSectModal, openSocialModal } from './ui/SocialModals';
 import { showToast } from './ui/Toast';
 import { WorldMapView } from './world/MapRenderer';
@@ -262,7 +264,9 @@ function renderWorldScreen(): void {
         <div class="hud-actions">
           <button class="ink-btn" id="btn-char">人物</button>
           <button class="ink-btn" id="btn-skills">功法</button>
-          <button class="ink-btn" id="btn-artifact">法宝</button>
+          <button class="ink-btn" id="btn-artifact">法宝阁</button>
+          <button class="ink-btn primary" id="btn-gacha">祈愿抽宝</button>
+          <button class="ink-btn jade" id="btn-minigame">游艺赚玉</button>
           <button class="ink-btn jade" id="btn-alchemy">炼丹</button>
           <button class="ink-btn" id="btn-sect">宗门</button>
           <button class="ink-btn" id="btn-social">人际</button>
@@ -303,6 +307,7 @@ function renderWorldScreen(): void {
               <span class="tag-pill">${getRealmDisplayName(s)}</span>
               ${sectName ? `<span class="tag-pill">${sectName}·${rankLabel}</span>` : ''}
               <span style="font-size:12px;color:var(--gold);font-weight:700;">灵石 ${s.gold}</span>
+              <span style="font-size:12px;color:#6b4ce6;font-weight:700;">仙缘玉 ${s.immortalJade || 0}</span>
               ${s.equippedArtifact ? `<span class="tag-pill rarity-${s.equippedArtifact.rarity}">${s.equippedArtifact.name}</span>` : ''}
             </div>
             <div class="bar-wrap">
@@ -499,9 +504,24 @@ function renderWorldScreen(): void {
     AudioEngine.playClick();
     openCharacterModal(save, refreshWorldHud, 'skills');
   });
+  const openGacha = () =>
+    openGachaModal(
+      save,
+      () => openMinigameHubModal(save, refreshWorldHud),
+      refreshWorldHud
+    );
+
   document.getElementById('btn-artifact')?.addEventListener('click', () => {
     AudioEngine.playClick();
-    openCharacterModal(save, refreshWorldHud, 'artifact');
+    openArtifactVaultModal(save, openGacha, refreshWorldHud);
+  });
+  document.getElementById('btn-gacha')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openGacha();
+  });
+  document.getElementById('btn-minigame')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    openMinigameHubModal(save, refreshWorldHud);
   });
   document.getElementById('btn-alchemy')?.addEventListener('click', () => {
     AudioEngine.playClick();
@@ -587,6 +607,7 @@ function startCombat(config: CombatConfig): void {
         </div>
         <div class="hud-group">
           <span class="hud-card" id="combat-wave-text" style="font-size:12px;font-weight:700;">${config.title}</span>
+          <button class="ink-btn jade" id="btn-switch-art" style="display:none;">切宝</button>
           ${
             save.equippedDomain
               ? `<button class="ink-btn primary" id="btn-domain">法则领域</button>`
@@ -652,6 +673,7 @@ function startCombat(config: CombatConfig): void {
   const cntMp = document.getElementById('cnt-mp-pill')!;
   const btnAuto = document.getElementById('btn-auto-atk')!;
   const btnDomain = document.getElementById('btn-domain') as HTMLButtonElement | null;
+  const btnSwitchArt = document.getElementById('btn-switch-art') as HTMLButtonElement | null;
 
   const heroSchool = save.equipped.attack?.school || 'sword';
   const onHudUpdate = (hud: CombatHudSnapshot) => {
@@ -672,6 +694,17 @@ function startCombat(config: CombatConfig): void {
         </div>
       </div>
     `;
+    if (btnSwitchArt) {
+      if (hud.activeArtifactName) {
+        btnSwitchArt.style.display = 'inline-block';
+        btnSwitchArt.textContent = hud.canSwitchArtifact
+          ? `切宝·${hud.activeArtifactName}`
+          : `宝·${hud.activeArtifactName}`;
+        btnSwitchArt.disabled = !hud.canSwitchArtifact;
+      } else {
+        btnSwitchArt.style.display = 'none';
+      }
+    }
     if (btnDomain) {
       btnDomain.disabled = hud.cdDomain > 0;
       btnDomain.textContent = hud.domainActive
@@ -861,6 +894,10 @@ function startCombat(config: CombatConfig): void {
   btnDomain?.addEventListener('click', () => {
     AudioEngine.unlock();
     combatEngine?.triggerDomain();
+  });
+  btnSwitchArt?.addEventListener('click', () => {
+    AudioEngine.unlock();
+    combatEngine?.switchArtifact();
   });
   document.getElementById('btn-retreat')?.addEventListener('click', () => {
     combatEngine?.retreat();

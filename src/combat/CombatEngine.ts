@@ -1,6 +1,7 @@
 import { drawHeroSprite, drawMonsterSprite } from '../art/Sprites';
 import { AudioEngine } from '../core/AudioEngine';
 import { computePlayerStats, getMaterialCount } from '../core/GameState';
+import { getArtifactTemplate } from '../data/gachaArtifacts';
 import { getMonstersForRealm, MONSTERS } from '../data/monsters';
 import { DOMAINS, REALMS, SCHOOL_LABEL } from '../data/realms';
 import { rollRandomSkill } from '../data/skills';
@@ -54,6 +55,8 @@ export interface CombatHudSnapshot {
   cdDomain: number;
   domainActive: boolean;
   domainName?: string;
+  activeArtifactName?: string;
+  canSwitchArtifact: boolean;
   ultCharge: number;
   ultNeed: number;
   ultReady: boolean;
@@ -242,6 +245,8 @@ export class CombatEngine {
   private xiaoliTimer = 0.8;
   private swordSpiritTimer = 1.6;
   private artifactTimer = 1.8;
+  private activeSlotIdx = 0;
+  private switchArtCd = 0;
 
   private enemies: EnemyEntity[] = [];
   private minions: MinionEntity[] = [];
@@ -302,6 +307,7 @@ export class CombatEngine {
     this.mp = this.stats.mp;
     this.hpPills = getMaterialCount(save, 'pill_hp_1');
     this.mpPills = getMaterialCount(save, 'pill_mp_1');
+    this.activeSlotIdx = save.activeArtifactSlot || 0;
     this.totalWaves = config.bossId || config.duelNpc ? 1 : config.waveCount || 2;
 
     this.resize();
@@ -345,6 +351,26 @@ export class CombatEngine {
     }
     this.spawnText(this.px, this.py - 28, '灵力不足', '#2d6fa8', 13);
     return false;
+  }
+
+  public switchArtifact(): void {
+    if (this.paused || this.finished || this.switchArtCd > 0) return;
+    const loadout = this.save.artifactLoadout || [];
+    const filled = loadout
+      .map((id, idx) => ({ id, idx }))
+      .filter((x) => Boolean(x.id));
+    if (filled.length <= 1) return;
+    const curPos = filled.findIndex((x) => x.idx === this.activeSlotIdx);
+    const next = filled[(curPos + 1) % filled.length];
+    this.activeSlotIdx = next.idx;
+    this.save.activeArtifactSlot = next.idx;
+    this.switchArtCd = 1.5;
+    this.artifactTimer = Math.min(this.artifactTimer, 0.4);
+    const tpl = next.id ? getArtifactTemplate(next.id) : undefined;
+    AudioEngine.playClick();
+    this.spawnShockwave(this.px, this.py, 75, '#c9922b', 0.25);
+    this.spawnText(this.px, this.py - 38, `切宝 · ${tpl?.name || '法宝'}!`, '#c9922b', 15);
+    this.pushHud();
   }
 
   public triggerDomain(): void {
@@ -1455,6 +1481,10 @@ export class CombatEngine {
     if (e.tpl.dropHerbId && (e.tpl.isBoss || Math.random() < 0.35)) {
       this.addDrop(e.tpl.dropHerbId, e.tpl.isBoss ? 2 : 1);
     }
+    // 打怪与山海经 Boss 掉落本命法宝突破必备「妖兽器魄」
+    if (e.tpl.isBoss || Math.random() < 0.3) {
+      this.addDrop('mat_beast_spirit', e.tpl.isBoss ? 2 : 1);
+    }
     // 鬼修入门：斩杀妖兽复活为幽魂助战！
     if (this.hasDestiny('destiny_ghost_summon')) {
       this.spawnMinion(e.x, e.y, this.stats.atk * 0.85, 12, 'ghost');
@@ -1649,69 +1679,218 @@ export class CombatEngine {
   }
 
   private updateArtifact(dt: number): void {
-    const art = this.save.equippedArtifact;
-    if (!art || this.enemies.length === 0) return;
+    this.switchArtCd = Math.max(0, this.switchArtCd - dt);
+    const aid = this.save.artifactLoadout?.[this.activeSlotIdx];
+    const owned = aid ? this.save.ownedArtifacts?.find((a) => a.id === aid) : undefined;
+    const tpl = owned ? getArtifactTemplate(owned.id) : undefined;
+    if (!owned || !tpl || this.enemies.length === 0) return;
+
     this.artifactTimer -= dt;
     if (this.artifactTimer > 0) return;
-    const lvMult = 1 + ((art.level || 1) - 1) * 0.22;
 
-    if (art.effectType === 'shield') {
-      this.artifactTimer = 7.0;
-      const heal = Math.round(this.stats.maxHp * 0.08 * lvMult);
-      this.hp = Math.min(this.stats.maxHp, this.hp + heal);
-      this.invulnTimer = Math.max(this.invulnTimer, 0.65);
-      this.spawnBurst(this.px, this.py, '#2d6fa8', 14);
-      this.spawnText(this.px, this.py - 36, `碧海护盾 +${heal}`, '#2d6fa8', 13);
-    } else if (art.effectType === 'turret') {
-      this.artifactTimer = 1.8;
-      const t = this.getNearestEnemy();
-      if (t) {
-        const a = Math.atan2(t.y - this.py, t.x - this.px);
-        this.projectiles.push({
-          x: this.px,
-          y: this.py,
-          vx: Math.cos(a) * 480,
-          vy: Math.sin(a) * 480,
-          radius: 10,
-          damage: this.stats.atk * 1.15 * lvMult,
-          fromPlayer: true,
-          color: '#d94e28',
-          life: 1.4,
-          pierce: 0,
-          hitIds: new Set(),
-          school: 'fire',
-          homing: true,
-          applyStatus: 'burn',
-        });
+    const c = owned.constellation;
+    const lvMult = 1 + (owned.level - 1) * 0.035 + owned.ascension * 0.22;
+    const cdMult = c >= 2 ? 0.76 : 1;
+    const dmgMult = lvMult * (c >= 3 ? 1.45 : 1) * (c >= 6 ? 1.6 : 1);
+    this.artifactTimer = Math.max(0.7, tpl.baseCooldown * cdMult);
+
+    const t = this.getNearestEnemy();
+    const baseAngle = t ? Math.atan2(t.y - this.py, t.x - this.px) : this.aimAngle;
+
+    switch (tpl.effectType) {
+      case 'xuanyuan_sword': {
+        const cnt = c >= 1 ? 7 : 5;
+        for (let i = 0; i < cnt; i++) {
+          const a = baseAngle + (i - (cnt - 1) / 2) * 0.13;
+          this.projectiles.push({
+            x: this.px,
+            y: this.py,
+            vx: Math.cos(a) * 650,
+            vy: Math.sin(a) * 650,
+            radius: 10,
+            damage: this.stats.atk * 0.95 * dmgMult,
+            fromPlayer: true,
+            color: '#c9922b',
+            life: 1.2,
+            pierce: 3,
+            hitIds: new Set(),
+            school: 'sword',
+            homing: c >= 6,
+            critBonus: c >= 6 ? 100 : 18,
+            isSword: true,
+          });
+        }
+        if (c >= 4) this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * 0.12);
+        break;
       }
-    } else if (art.effectType === 'crit_beam') {
-      this.artifactTimer = 3.5;
-      const strongest = [...this.enemies].sort((a, b) => b.hp - a.hp)[0];
-      if (strongest) {
-        this.spawnThunderBolt(strongest.x, strongest.y, this.stats.atk * 2.2 * lvMult, 60, false);
-        this.spawnText(strongest.x, strongest.y - strongest.radius - 22, '昊天天罚!', '#c9922b', 15);
+      case 'donghuang_bell': {
+        const sh = Math.round(this.stats.maxHp * (c >= 1 ? 0.22 : 0.15) * (1 + owned.ascension * 0.15));
+        this.addShield(sh);
+        if (c >= 4) this.invulnTimer = Math.max(this.invulnTimer, 0.8);
+        this.spawnShockwave(this.px, this.py, c >= 6 ? 320 : 210, '#c9922b', 0.45);
+        for (const e of [...this.enemies]) {
+          if (c >= 6 || Math.hypot(e.x - this.px, e.y - this.py) <= 215) {
+            this.damageEnemy(e, this.stats.atk * 1.45 * dmgMult, 'earth', 15);
+            e.chillTimer = Math.max(e.chillTimer, c >= 2 ? 4.0 : 2.5);
+          }
+        }
+        if (c >= 6) {
+          this.projectiles = this.projectiles.filter((p) => p.fromPlayer || Math.hypot(p.x - this.px, p.y - this.py) > 260);
+        }
+        break;
       }
-    } else if (art.effectType === 'sword_halo') {
-      this.artifactTimer = 2.2;
-      const t = this.getNearestEnemy();
-      const base = t ? Math.atan2(t.y - this.py, t.x - this.px) : this.aimAngle;
-      for (let i = -2; i <= 2; i++) {
-        const a = base + i * 0.14;
-        this.projectiles.push({
-          x: this.px,
-          y: this.py,
-          vx: Math.cos(a) * 620,
-          vy: Math.sin(a) * 620,
-          radius: 9,
-          damage: this.stats.atk * 0.95 * lvMult,
-          fromPlayer: true,
-          color: '#c9922b',
-          life: 1.1,
-          pierce: 2,
-          hitIds: new Set(),
-          school: 'sword',
-          isSword: true,
-        });
+      case 'lianyao_pot': {
+        const cnt = c >= 6 ? 4 : c >= 1 ? 2 : 1;
+        for (let i = 0; i < cnt; i++) {
+          const a = baseAngle + (i - (cnt - 1) / 2) * 0.24;
+          this.projectiles.push({
+            x: this.px,
+            y: this.py,
+            vx: Math.cos(a) * 500,
+            vy: Math.sin(a) * 500,
+            radius: 12,
+            damage: this.stats.atk * 1.25 * dmgMult,
+            fromPlayer: true,
+            color: '#d94e28',
+            life: 1.4,
+            pierce: 0,
+            hitIds: new Set(),
+            school: 'fire',
+            homing: true,
+            explodeRadius: c >= 3 ? 85 : 55,
+            lifestealPct: c >= 6 ? 0.12 : 0,
+            applyStatus: 'burn',
+          });
+        }
+        if (c >= 4) {
+          this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * 0.08);
+          this.cdSpecial = Math.max(0, this.cdSpecial - 0.5);
+        }
+        break;
+      }
+      case 'shennong_cauldron': {
+        const recPct = c >= 1 ? 0.15 : 0.1;
+        this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * recPct));
+        this.mp = Math.min(this.stats.maxMp, this.mp + Math.round(this.stats.maxMp * recPct));
+        if (c >= 4) this.addShield(this.stats.maxHp * 0.12);
+        this.spawnShockwave(this.px, this.py, 195, '#2d8659', 0.4);
+        for (const e of [...this.enemies]) {
+          if (Math.hypot(e.x - this.px, e.y - this.py) <= 195) {
+            this.damageEnemy(e, this.stats.atk * 1.35 * dmgMult, 'wood', 10);
+          }
+        }
+        if (c >= 6) this.spawnMinion(this.px + 36, this.py, this.stats.atk * 1.0, 10, 'wood');
+        break;
+      }
+      case 'haotian_eye': {
+        const bolts = c >= 6 ? 2 : 1;
+        const strongest = [...this.enemies].sort((a, b) => b.hp - a.hp)[0];
+        if (strongest) {
+          for (let b = 0; b < bolts; b++) {
+            this.spawnThunderBolt(strongest.x, strongest.y, this.stats.atk * 1.9 * dmgMult, c >= 1 ? 55 : 25, false);
+          }
+        }
+        if (c >= 4) this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * 0.08);
+        break;
+      }
+      case 'huntian_silk': {
+        const rad = c >= 1 ? 185 : 140;
+        this.spawnShockwave(this.px, this.py, rad, '#d94e28', 0.36);
+        if (c >= 4) this.addShield(this.stats.maxHp * 0.1);
+        for (const e of [...this.enemies]) {
+          if (Math.hypot(e.x - this.px, e.y - this.py) <= rad) {
+            this.damageEnemy(e, this.stats.atk * 1.45 * dmgMult, 'fire', 12, c >= 6 ? 0.08 : 0);
+            this.applyStatus(e, 'burn');
+          }
+        }
+        break;
+      }
+      case 'fantian_seal': {
+        const hits = c >= 6 ? 2 : 1;
+        for (let k = 0; k < hits; k++) {
+          const target = this.enemies[k % this.enemies.length];
+          this.spawnShockwave(target.x, target.y, 125, '#8f6b32', 0.36);
+          for (const e of [...this.enemies]) {
+            if (Math.hypot(e.x - target.x, e.y - target.y) <= 125) {
+              this.damageEnemy(e, this.stats.atk * 1.75 * dmgMult, 'earth', 10);
+              if (c >= 1) this.applyStatus(e, 'armor_break');
+              e.chillTimer = Math.max(e.chillTimer, 2.0);
+            }
+          }
+        }
+        if (c >= 4) this.addShield(this.stats.maxHp * 0.12);
+        break;
+      }
+      case 'dinghai_pearl': {
+        const heal = Math.round(this.stats.maxHp * (c >= 1 ? 0.11 : 0.08));
+        this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+        this.addShield(heal);
+        if (c >= 4) this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * 0.1);
+        if (c >= 6) this.invulnTimer = Math.max(this.invulnTimer, 0.6);
+        this.spawnShockwave(this.px, this.py, 170, '#2d6fa8', 0.38);
+        for (const e of [...this.enemies]) {
+          if (Math.hypot(e.x - this.px, e.y - this.py) <= 170) {
+            this.damageEnemy(e, this.stats.atk * 1.15 * dmgMult, 'water', 8);
+            e.chillTimer = Math.max(e.chillTimer, 3.0);
+          }
+        }
+        break;
+      }
+      case 'qingfeng_box': {
+        const cnt = c >= 6 ? 4 : c >= 1 ? 3 : 2;
+        for (let i = 0; i < cnt; i++) {
+          const a = baseAngle + (i - (cnt - 1) / 2) * 0.2;
+          this.projectiles.push({
+            x: this.px,
+            y: this.py,
+            vx: Math.cos(a) * 560,
+            vy: Math.sin(a) * 560,
+            radius: 8,
+            damage: this.stats.atk * 0.78 * dmgMult,
+            fromPlayer: true,
+            color: '#2e8b7d',
+            life: 1.2,
+            pierce: 1,
+            hitIds: new Set(),
+            school: 'sword',
+            homing: true,
+            isSword: true,
+          });
+        }
+        if (c >= 4) this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * 0.06);
+        break;
+      }
+      case 'juling_gourd': {
+        const mpPct = c >= 6 ? 0.22 : c >= 1 ? 0.15 : 0.1;
+        this.mp = Math.min(this.stats.maxMp, this.mp + this.stats.maxMp * mpPct);
+        if (c >= 4) this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.06);
+        this.spawnShockwave(this.px, this.py, 120, '#2d6fa8', 0.3);
+        for (const e of [...this.enemies]) {
+          if (Math.hypot(e.x - this.px, e.y - this.py) <= 120) {
+            this.damageEnemy(e, this.stats.atk * 0.9 * dmgMult, 'water', 5);
+          }
+        }
+        break;
+      }
+      case 'xuantie_mirror': {
+        const shPct = c >= 6 ? 0.25 : c >= 1 ? 0.16 : 0.12;
+        this.addShield(this.stats.maxHp * shPct);
+        if (c >= 4) this.hp = Math.min(this.stats.maxHp, this.hp + this.stats.maxHp * 0.05);
+        this.spawnShockwave(this.px, this.py, 130, '#8f6b32', 0.32);
+        for (const e of [...this.enemies]) {
+          if (Math.hypot(e.x - this.px, e.y - this.py) <= 130) {
+            this.damageEnemy(e, this.stats.atk * 0.95 * dmgMult, 'earth', 5);
+          }
+        }
+        break;
+      }
+      case 'yinlei_talisman': {
+        const cnt = c >= 6 ? 3 : 1;
+        for (let i = 0; i < cnt; i++) {
+          const target = this.enemies[i % this.enemies.length];
+          this.spawnThunderBolt(target.x, target.y, this.stats.atk * 1.25 * dmgMult, c >= 1 ? 25 : 5, c >= 4);
+        }
+        break;
       }
     }
   }
@@ -2760,6 +2939,9 @@ export class CombatEngine {
     const boss = this.enemies.find((e) => e.tpl.isBoss);
     const mastery = this.hasDestiny('destiny_mastery');
     const domDef = this.save.equippedDomain ? DOMAINS.find((d) => d.id === this.save.equippedDomain) : undefined;
+    const aid = this.save.artifactLoadout?.[this.activeSlotIdx];
+    const artTpl = aid ? getArtifactTemplate(aid) : undefined;
+    const filledCount = (this.save.artifactLoadout || []).filter(Boolean).length;
     this.onHudUpdate({
       hp: Math.round(this.hp),
       maxHp: this.stats.maxHp,
@@ -2773,6 +2955,8 @@ export class CombatEngine {
       cdDomain: this.cdDomain,
       domainActive: this.domainActiveTimer > 0,
       domainName: domDef?.name,
+      activeArtifactName: artTpl?.name,
+      canSwitchArtifact: filledCount > 1,
       ultCharge: Math.floor(this.ultCharge),
       ultNeed: this.ultNeed,
       ultReady: this.cdUltimate <= 0 && (mastery || this.ultCharge >= this.ultNeed),
@@ -2884,6 +3068,8 @@ export class CombatEngine {
       this.triggerUltimate();
     } else if (e.code === 'KeyQ') {
       this.triggerDomain();
+    } else if (e.code === 'KeyC') {
+      this.switchArtifact();
     } else if (e.code === 'Digit1') {
       this.useHpPill();
     } else if (e.code === 'Digit2') {
