@@ -303,7 +303,13 @@ export function drawMonsterSprite(
     ctx.lineTo(radius * 0.15, -radius * 0.85);
     ctx.closePath();
     ctx.fill();
-  } else if (tpl.id.includes('bat') || tpl.id.includes('kunpeng') || tpl.id.includes('yinglong')) {
+  } else if (
+    tpl.id.includes('bat') ||
+    tpl.id.includes('kunpeng') ||
+    tpl.id.includes('yinglong') ||
+    tpl.id.includes('chongming') ||
+    tpl.id.includes('mingshe')
+  ) {
     // 振翅羽翼/龙翼
     const flap = Math.sin(time * 9) * 8;
     ctx.beginPath();

@@ -1,9 +1,10 @@
 import { AudioEngine } from '../core/AudioEngine';
 import { REALMS } from '../data/realms';
 import { MapNode, MapNodeType, SaveData } from '../types/game';
+import { WORLD_HEIGHT, WORLD_WIDTH } from '../world/MapGenerator';
 
-const WORLD_W = 3040;
-const WORLD_H = 960;
+const WORLD_W = WORLD_WIDTH;
+const WORLD_H = WORLD_HEIGHT;
 
 const TYPE_META: Record<MapNodeType, { label: string; color: string; icon: string }> = {
   town: { label: '城镇', color: '#b83b2a', icon: '城' },
@@ -24,7 +25,7 @@ export function openGlobalMapModal(
   backdrop.innerHTML = `
     <div class="modal-panel" style="max-width:820px;">
       <div class="modal-header">
-        <h2>八荒三州 · 全局山河图</h2>
+        <h2>八荒五州 · 全局山河图（8城 · 8宗 · 16秘境）</h2>
         <button class="ink-btn ghost" data-close>关闭</button>
       </div>
       <div class="modal-body"></div>
@@ -100,9 +101,11 @@ export function openGlobalMapModal(
       </div>
 
       <div class="gmap-canvas">
-        <div class="gmap-region" style="left:2%;width:45%;">永宁州（炼气~金丹）</div>
-        <div class="gmap-region" style="left:48%;width:27%;">云陌州（具灵~化神）</div>
-        <div class="gmap-region" style="left:76%;width:22%;">慕仙洲（悟道~登仙）</div>
+        <div class="gmap-region" style="left:0%;width:20%;">永宁州</div>
+        <div class="gmap-region" style="left:20%;width:20%;">华封州</div>
+        <div class="gmap-region" style="left:40%;width:20%;">云陌州</div>
+        <div class="gmap-region" style="left:60%;width:20%;">慕仙洲</div>
+        <div class="gmap-region" style="left:80%;width:20%;border-right:none;">赤幽州</div>
         ${pinsHtml}
       </div>
 

@@ -21,6 +21,33 @@ export const SECTS: SectDef[] = [
     color: '#2e8b7d',
   },
   {
+    id: 'sect_cuiwei',
+    name: '翠微木阁',
+    region: '永宁州',
+    schoolFocus: ['wood', 'sword'],
+    nodeId: 'sect_node_cuiwei',
+    desc: '隐于青翠灵谷的长生木灵宗门，擅御花妖灵偶与清心剑诀。',
+    color: '#2d8659',
+  },
+  {
+    id: 'sect_lieyang',
+    name: '烈阳刀门',
+    region: '华封州',
+    schoolFocus: ['blade', 'fire'],
+    nodeId: 'sect_node_lieyang',
+    desc: '华封州豪迈武修大宗，以霸烈血刀与烈焰战意威震八方。',
+    color: '#a83226',
+  },
+  {
+    id: 'sect_zidian',
+    name: '紫电雷宗',
+    region: '华封州',
+    schoolFocus: ['thunder', 'wind'],
+    nodeId: 'sect_node_zidian',
+    desc: '立于华封雷峰之巅的法修圣地，门人皆修疾风紫雷之术。',
+    color: '#5a3ec8',
+  },
+  {
     id: 'sect_fentian',
     name: '焚天炎谷',
     region: '云陌州',
@@ -30,6 +57,15 @@ export const SECTS: SectDef[] = [
     color: '#c94c28',
   },
   {
+    id: 'sect_wanhua',
+    name: '万花灵宗',
+    region: '云陌州',
+    schoolFocus: ['wood', 'thunder'],
+    nodeId: 'sect_node_wanhua',
+    desc: '云陌州灵秀仙门，兼具万木复苏生机与天雷诛邪之威。',
+    color: '#348c6f',
+  },
+  {
     id: 'sect_jiuxiao',
     name: '九霄玄门',
     region: '慕仙洲',
@@ -37,6 +73,15 @@ export const SECTS: SectDef[] = [
     nodeId: 'sect_node_jiuxiao',
     desc: '慕仙洲古老仙宗，掌九霄神雷与长生木灵秘术，底蕴深不可测。',
     color: '#6b4ce6',
+  },
+  {
+    id: 'sect_zhanxian',
+    name: '斩仙剑宫',
+    region: '赤幽州',
+    schoolFocus: ['sword', 'blade'],
+    nodeId: 'sect_node_zhanxian',
+    desc: '赤幽州至高剑道圣宫，门中大能辈出，专研一剑斩仙之无上杀伐。',
+    color: '#8e281b',
   },
 ];
 
@@ -52,46 +97,78 @@ export const SECT_RANK_INFO: Record<
   master: { name: '一代宗主', reqContrib: 0, reqRealm: 5, salaryGold: 3200, salaryDao: 600 },
 };
 
-const SURNAMES = ['林', '苏', '叶', '顾', '沈', '陆', '楚', '萧', '慕容', '南宫', '司徒', '白', '墨', '凤', '云', '秦', '江', '谢'];
-const MALE_NAMES = ['青玄', '无尘', '剑心', '长风', '沧澜', '天行', '墨羽', '赤霄', '寒松', '景渊'];
-const FEMALE_NAMES = ['清雪', '灵儿', '若曦', '凝霜', '月瑶', '青鸾', '绯烟', '素心', '紫菱', '绾绾'];
+const SURNAMES = [
+  '林', '苏', '叶', '顾', '沈', '陆', '楚', '萧', '白', '墨',
+  '凤', '云', '秦', '江', '谢', '温', '季', '唐', '韩', '柳',
+  '裴', '燕', '纪', '凌', '穆', '慕容', '南宫', '司徒', '上官', '东方',
+];
+const MALE_NAMES = [
+  '青玄', '无尘', '剑心', '长风', '沧澜', '天行', '墨羽', '赤霄', '寒松', '景渊',
+  '子墨', '玄机', '扶摇', '归墟', '临川', '惊鸿', '清河', '孤鸿', '星河', '无涯',
+];
+const FEMALE_NAMES = [
+  '清雪', '灵儿', '若曦', '凝霜', '月瑶', '青鸾', '绯烟', '素心', '紫菱', '绾绾',
+  '芷若', '霓裳', '琉璃', '云舒', '梦璃', '洛神', '碧落', '秋水', '星月', '浅夏',
+];
 const PERSONALITIES: NpcPersonality[] = ['仁善', '狂傲', '孤僻', '邪魅', '护短', '潇洒'];
 const SCHOOLS: ElementSchool[] = ['sword', 'fire', 'thunder', 'blade', 'wind', 'wood'];
+
 const HOME_NODES = [
   'town_xinyue',
   'town_baiyuan',
+  'town_huafeng',
+  'town_zuihua',
   'town_yunmo',
+  'town_lingxu',
+  'town_muxian',
+  'town_chiyou',
   'sect_node_qingyun',
+  'sect_node_cuiwei',
+  'sect_node_lieyang',
+  'sect_node_zidian',
   'sect_node_fentian',
+  'sect_node_wanhua',
   'sect_node_jiuxiao',
+  'sect_node_zhanxian',
 ];
 
-export function generateInitialNpcs(): NpcEntity[] {
-  const npcs: NpcEntity[] = [];
-  const usedNames = new Set<string>();
-  for (let i = 0; i < 18; i++) {
+export const TARGET_NPC_COUNT = 60;
+
+export function generateInitialNpcs(existing: NpcEntity[] = []): NpcEntity[] {
+  const npcs: NpcEntity[] = [...existing];
+  const usedNames = new Set<string>(existing.map((n) => n.name));
+  let seq = existing.length;
+
+  while (npcs.length < TARGET_NPC_COUNT) {
+    const i = seq++;
     const gender: '男' | '女' = i % 2 === 0 ? '女' : '男';
     let name = '';
+    let tries = 0;
     do {
-      const s = SURNAMES[Math.floor(Math.random() * SURNAMES.length)];
-      const n =
-        gender === '女'
-          ? FEMALE_NAMES[Math.floor(Math.random() * FEMALE_NAMES.length)]
-          : MALE_NAMES[Math.floor(Math.random() * MALE_NAMES.length)];
+      const s = SURNAMES[(i * 7 + tries * 3 + Math.floor(Math.random() * SURNAMES.length)) % SURNAMES.length];
+      const pool = gender === '女' ? FEMALE_NAMES : MALE_NAMES;
+      const n = pool[(i * 5 + tries * 2 + Math.floor(Math.random() * pool.length)) % pool.length];
       name = s + n;
-    } while (usedNames.has(name));
+      tries++;
+    } while (usedNames.has(name) && tries < 80);
+    if (usedNames.has(name)) name = `${name}${i}`;
     usedNames.add(name);
 
-    const sect = i < 15 ? SECTS[i % SECTS.length] : null;
-    const realmIndex = Math.min(7, Math.floor(i / 3));
-    const subStage = Math.floor(Math.random() * 3);
+    // 48 位分属 8 大宗门，12 位为江湖散修
+    const sect = i % 5 !== 4 ? SECTS[i % SECTS.length] : null;
+    const realmIndex = Math.min(9, Math.floor((i * 10) / TARGET_NPC_COUNT));
+    const subStage = i % 3;
     const school = sect ? sect.schoolFocus[i % 2] : SCHOOLS[i % SCHOOLS.length];
     const title = sect
-      ? realmIndex >= 5
+      ? realmIndex >= 7
+        ? `${sect.name}太上长老`
+        : realmIndex >= 5
         ? `${sect.name}长老`
         : realmIndex >= 2
         ? `${sect.name}真传`
         : `${sect.name}弟子`
+      : realmIndex >= 6
+      ? '隐世散仙'
       : '江湖散修';
 
     npcs.push({
@@ -107,7 +184,7 @@ export function generateInitialNpcs(): NpcEntity[] {
       affinity: Math.floor(Math.random() * 20),
       relation: '陌生',
       alive: true,
-      gold: Math.round(180 * Math.pow(1.9, realmIndex)),
+      gold: Math.round(180 * Math.pow(1.85, realmIndex)),
       title,
     });
   }
@@ -160,7 +237,6 @@ export function generateSectTasks(realmIndex: number): SectTask[] {
 
 export function generateAuctionLots(realmIndex: number): AuctionLot[] {
   const lots: AuctionLot[] = [];
-  // 拍品 1：高品功法
   const sk1 = rollRandomSkill(Math.min(9, realmIndex + 1), 85);
   lots.push({
     id: `lot_sk1_${Date.now()}`,
@@ -172,7 +248,6 @@ export function generateAuctionLots(realmIndex: number): AuctionLot[] {
     skill: sk1,
   });
 
-  // 拍品 2：天道玄露
   lots.push({
     id: `lot_dew_${Date.now()}`,
     kind: 'material',
@@ -184,7 +259,6 @@ export function generateAuctionLots(realmIndex: number): AuctionLot[] {
     materialCount: 1,
   });
 
-  // 拍品 3：本命法宝
   const artPool = ARTIFACT_TEMPLATES.filter((a) => (realmIndex >= 3 ? true : a.rarity !== 'red'));
   const art = { ...artPool[Math.floor(Math.random() * artPool.length)] };
   lots.push({
@@ -197,7 +271,6 @@ export function generateAuctionLots(realmIndex: number): AuctionLot[] {
     artifact: art,
   });
 
-  // 拍品 4：高阶修为仙丹
   const pillId = realmIndex >= 4 ? 'pill_exp_3' : realmIndex >= 2 ? 'pill_exp_2' : 'pill_exp_1';
   const pillMat = MATERIALS[pillId];
   lots.push({

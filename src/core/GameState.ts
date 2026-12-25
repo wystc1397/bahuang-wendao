@@ -6,6 +6,7 @@ import {
   generateInitialNpcs,
   generateSectTasks,
   SECT_RANK_INFO,
+  TARGET_NPC_COUNT,
 } from '../data/worldSocial';
 import {
   ArtifactItem,
@@ -48,8 +49,8 @@ export function migrateSave(save: SaveData): SaveData {
       monthTasksRefreshed: save.year * 12 + save.month,
     };
   }
-  if (!save.npcs || save.npcs.length === 0) {
-    save.npcs = generateInitialNpcs();
+  if (!save.npcs || save.npcs.length < TARGET_NPC_COUNT) {
+    save.npcs = generateInitialNpcs(save.npcs || []);
   }
   if (!save.auctionLots) {
     save.auctionLots = generateAuctionLots(save.realmIndex);

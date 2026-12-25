@@ -1,8 +1,9 @@
 import { drawHeroSprite } from '../art/Sprites';
 import { MapNode, SaveData } from '../types/game';
+import { WORLD_HEIGHT, WORLD_WIDTH } from './MapGenerator';
 
-const WORLD_W = 3040;
-const WORLD_H = 960;
+const WORLD_W = WORLD_WIDTH;
+const WORLD_H = WORLD_HEIGHT;
 
 const NODE_COLORS: Record<string, { bg: string; border: string; icon: string }> = {
   town: { bg: '#b83b2a', border: '#6b1c12', icon: '城' },
@@ -217,13 +218,15 @@ export class WorldMapView {
       ctx.fill();
     }
 
-    // 三州水墨大字水印
+    // 五州水墨大字水印
     ctx.save();
     ctx.font = '700 66px "Songti SC", serif';
     ctx.fillStyle = 'rgba(31, 29, 26, 0.055)';
-    ctx.fillText('永 宁 州', 520, 260);
-    ctx.fillText('云 陌 州', 1660, 260);
-    ctx.fillText('慕 仙 洲', 2460, 260);
+    ctx.fillText('永 宁 州', 320, 260);
+    ctx.fillText('华 封 州', 1240, 260);
+    ctx.fillText('云 陌 州', 2160, 260);
+    ctx.fillText('慕 仙 洲', 3080, 260);
+    ctx.fillText('赤 幽 州', 3980, 260);
     ctx.restore();
 
     // 节点古道连线
@@ -328,14 +331,14 @@ export class WorldMapView {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(mx, my, mw, mh);
 
-    // 三州分割淡线
+    // 五州分割淡线
     ctx.strokeStyle = 'rgba(31, 29, 26, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    ctx.moveTo(mx + mw * 0.48, my);
-    ctx.lineTo(mx + mw * 0.48, my + mh);
-    ctx.moveTo(mx + mw * 0.76, my);
-    ctx.lineTo(mx + mw * 0.76, my + mh);
+    for (const frac of [0.2, 0.4, 0.6, 0.8]) {
+      ctx.moveTo(mx + mw * frac, my);
+      ctx.lineTo(mx + mw * frac, my + mh);
+    }
     ctx.stroke();
 
     // 节点点位
