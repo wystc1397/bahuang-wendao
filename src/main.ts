@@ -1,3 +1,4 @@
+import { collectGear, rewardRift } from './core/Progression';
 import './styles/ink.css';
 import './styles/cultivation.css';
 import { portrait, skillArt, beastArt, sectArt, gemArt } from './art/Atlas';
@@ -36,7 +37,7 @@ import {
   openSettingsModal,
   openTownModal,
 } from './ui/Modals';
-import { openCodexAndAchievementModal, openTowerModal } from './ui/EndgameModals';
+import { openCodexAndAchievementModal, openTowerModal, openRiftModal } from './ui/EndgameModals';
 import { openEquipmentModal } from './ui/EquipmentModals';
 import { openArtifactVaultModal, openGachaModal } from './ui/GachaModals';
 import { openGlobalMapModal } from './ui/GlobalMapModal';
@@ -283,6 +284,7 @@ function renderWorldScreen(): void {
             <button class="ink-btn jade" id="btn-alchemy">炼丹</button>
             <button class="ink-btn" id="btn-sect">宗门</button>
             <button class="ink-btn" id="btn-social">人际</button>
+            <button class="ink-btn primary" id="btn-rift">太虚幻境</button>
             <button class="ink-btn primary" id="btn-tower">镇妖塔</button>
             <button class="ink-btn jade" id="btn-codex">图鉴成就</button>
             <button class="ink-btn" id="btn-bag">储物</button>
@@ -649,6 +651,10 @@ function renderWorldScreen(): void {
     closeDrawer();
     openSocialModal(save, startNpcDuel, refreshWorldHud);
   });
+  document.getElementById('btn-rift')?.addEventListener('click',()=>{
+    closeDrawer();
+    openRiftModal(save,startCombat,refreshWorldHud);
+  });
   document.getElementById('btn-tower')?.addEventListener('click', () => {
     AudioEngine.playClick();
     closeDrawer();
@@ -973,12 +979,10 @@ function startCombat(config: CombatConfig): void {
       }
     }
 
-    if (res.victory && res.droppedGear.length > 0) {
-      if (!save.gearBag) save.gearBag = [];
-      for (const g of res.droppedGear) {
-        save.gearBag.unshift(g);
-      }
-    }
+    if (res.victory && config.rift) socialNote = rewardRift(save,config.rift,res.droppedGear);
+    if (res.seals) save.seals=(save.seals??3)+res.seals;
+    const loot = collectGear(save,res.droppedGear);
+    res.droppedGear=loot.kept;
     if (res.victory && res.droppedGems.length > 0) {
       for (const gm of res.droppedGems) {
         addGem(save, gm.color, gm.tier, 1);
@@ -1038,6 +1042,15 @@ function startCombat(config: CombatConfig): void {
             <span>修为 <b>+${expActual}</b></span>
             <span>灵石 <b>+${goldActual}</b></span>
             ${res.maxCombo >= 5 ? `<span>最高连杀 <b>🔥${res.maxCombo}</b></span>` : ''}
+          </div>
+          <div class="stat-strip">
+            <span>耗时 ${res.duration.toFixed(1)} 秒</span><span>击杀 ${res.kills}</span>
+            <span>有效伤害 ${Math.round(res.damage)}</span><span>秒伤 ${Math.round(res.damage/res.duration)}</span>
+            <span>单次最高 ${Math.round(res.peak)}</span>
+            <span>每分钟 · 修为 ${Math.round(60*expActual/res.duration)} / 灵石 ${Math.round(60*goldActual/res.duration)} / 装备 ${(60*(loot.count+loot.kept.length)/res.duration).toFixed(1)}</span>
+            ${loot.count?`<span>自动分解 ${loot.count} 件 · 玄铁 +${loot.iron}</span>`:''}
+            ${res.seals?`<span>太虚令 +${res.seals}</span>`:''}
+            ${config.rift?.limit && res.duration>=config.rift.limit?'<span>幻境超时</span>':''}
           </div>
           ${socialNote ? `<p style="font-size:13px;color:var(--vermilion);font-weight:700;">${socialNote}</p>` : ''}
           ${gearLinesHtml}

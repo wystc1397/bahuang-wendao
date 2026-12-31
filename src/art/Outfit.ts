@@ -12,7 +12,7 @@ const boots = artImage('./boots.webp');
 const weapons = artImage('./weapons.webp');
 const images = [plain, robes, crowns, boots, weapons];
 
-const byQuality = { white: 0, blue: 4, yellow: 5, orange: 1, primal: 2, set: 3 };
+const byQuality = { white: 0, blue: 4, yellow: 5, orange: 1, primal: 2, set: 3, ancient: 3, chaos: 5 };
 const jewels = ['#58ffcf', '#ff9a27', '#ff294f', '#d471ff', '#6eefff', '#ffdb55'];
 function style(item: EquipItem) {
   if (item.setId) return robeIndex(item.setId);
@@ -131,6 +131,20 @@ export function drawOutfit(ctx: CanvasRenderingContext2D, gear: Gear, height: nu
     ctx.lineTo(waist + 6 + step * 4, belt + 35);
     ctx.stroke();
     jewel(ctx, waist + 6, belt + 18, jewels[pendant], 5);
+  }
+  if (part('offhand') >= 0) {
+    ctx.save();
+    ctx.translate(rx, ry);
+    ctx.rotate(0.65 - swing * 0.48);
+    tile(ctx, weapons, part('offhand'), 6, -20, -86, 40, 120);
+    ctx.restore();
+  }
+  for (const [slot, x, y, size] of [
+    ['ring2', hx, hy, 3], ['belt', waist-6, belt, 5], ['wrist', rx+6, ry-6, 4],
+    ['shoulder', head+18, 73, 7], ['legs', left, 245, 5],
+  ] as const) {
+    const variant = part(slot);
+    if (variant >= 0) jewel(ctx, x, y, jewels[variant], size);
   }
   if (ring >= 0) jewel(ctx, rx, ry, jewels[ring], 2.6);
   if (blade >= 0 && weapons.naturalWidth) {

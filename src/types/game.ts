@@ -381,9 +381,9 @@ export interface ShopStock {
   artifacts?: ArtifactItem[];
 }
 
-export type EquipSlot = 'weapon' | 'armor' | 'boots' | 'helm' | 'amulet' | 'ring';
+export type EquipSlot = 'weapon' | 'armor' | 'boots' | 'helm' | 'amulet' | 'ring' | 'offhand' | 'shoulder' | 'wrist' | 'belt' | 'legs' | 'ring2';
 
-export type EquipQuality = 'white' | 'blue' | 'yellow' | 'orange' | 'set' | 'primal';
+export type EquipQuality = 'white' | 'blue' | 'yellow' | 'orange' | 'set' | 'primal' | 'ancient' | 'chaos';
 
 export type EquipSetId =
   | 'set_sword'
@@ -391,7 +391,8 @@ export type EquipSetId =
   | 'set_blood'
   | 'set_summon'
   | 'set_frost'
-  | 'set_treasure';
+  | 'set_treasure'
+  | `path_${ElementSchool}_${1 | 2}`;
 
 export type GemColor = 'ruby' | 'sapphire' | 'emerald' | 'amethyst' | 'diamond';
 
@@ -426,6 +427,9 @@ export interface EquipAffix {
 }
 
 export interface EquipItem {
+  locked?: boolean;
+  temper?: number;
+  fixed?: number[];
   id: string;
   name: string;
   slot: EquipSlot;
@@ -469,7 +473,27 @@ export interface PlayerStats {
   legendaryEffects: string[];
 }
 
+export interface BuildPreset {
+  gear: string[];
+  skills: string[];
+  powers: string[];
+  jewels: string[];
+}
+
 export interface SaveData {
+  filters?: Partial<Record<EquipQuality, 'keep' | 'quiet' | 'salvage'>>;
+  presets?: Record<number, BuildPreset>;
+  powers?: string[];
+  cube?: string[];
+  seals?: number;
+  riftFloor?: number;
+  jewels?: Record<string, number>;
+  socketed?: string[];
+  dust?: number;
+  fruit?: number[];
+  fruitXp?: number;
+  fruitPoints?: number;
+  focusSet?: EquipSetId;
   version: number;
   slotId: number;
   updatedAt: number;
@@ -508,7 +532,7 @@ export interface SaveData {
   conqueredSects?: string[]; // 已一统臣服的其他宗门 ID
   defeatedBosses?: string[]; // 已击败的山海经 Boss 图鉴 ID
   claimedAchievements?: string[]; // 已领取的成就 ID
-  // 阶段 7 暗黑刷宝流：6 部位仙装、绿装套装、5 色宝石、5 档苦难难度
+  // 阶段 7 暗黑刷宝流：12 部位仙装、绿装套装、5 色宝石、5 档苦难难度
   equippedGear?: Partial<Record<EquipSlot, EquipItem>>;
   gearBag?: EquipItem[];
   gemBag?: GemStack[];

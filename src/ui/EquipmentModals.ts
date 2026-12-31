@@ -1,3 +1,5 @@
+import { bindForge, buildPanel, compare, forge } from './Forge';
+import { protectedGear } from '../core/Progression';
 import { paintPortrait, itemArt } from '../art/Outfit';
 import { gearArt, setArt, gemArt } from '../art/Atlas';
 import { AudioEngine } from '../core/AudioEngine';
@@ -16,6 +18,7 @@ import {
 } from '../core/GameState';
 import { SaveManager } from '../core/SaveManager';
 import {
+  EQUIP_SLOTS,
   EQUIP_QUALITY_META,
   EQUIP_SET_IDS,
   EQUIP_SETS,
@@ -53,7 +56,7 @@ function createEquipBackdrop(title: string, onClose: () => void) {
 }
 
 const QUALITY_ORDER: Record<EquipQuality, number> = {
-  primal: 6,
+  chaos: 8, ancient: 7, primal: 6,
   set: 5,
   orange: 4,
   yellow: 3,
@@ -70,7 +73,7 @@ function renderItemDetails(item: EquipItem, worn = false): string {
   if (item.baseDef) baseParts.push(`防御 +${item.baseDef}`);
 
   const affixesHtml = item.affixes
-    .map((a) => `<span class="tag-pill" style="font-size:10.5px;">${a.label}</span>`)
+    .map((a,i) => `<span class="tag-pill" style="font-size:10.5px;${QUALITY_ORDER[item.quality]>=6?'border-color:#c08b35;color:#905611;':''}">${item.fixed?.includes(i)?'锁 · ':''}${a.label}</span>`)
     .join(' ');
 
   const socketsHtml = Array.from({ length: item.maxSockets }, (_, idx) => {
@@ -84,9 +87,10 @@ function renderItemDetails(item: EquipItem, worn = false): string {
 
   return `
     <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-      <strong style="color:${q.color};font-size:13.5px;">${itemArt(item)} ${item.name}</strong>
+      <strong style="color:${q.color};font-size:13.5px;">${itemArt(item)} ${item.name}${item.temper?' +'+item.temper:''}</strong>
       <span class="tag-pill" style="border-color:${q.color};color:${q.color};font-size:10.5px;">${q.name} · ${slotMeta.name}</span>
     </div>
+    ${item.quality==='chaos'?'<div class="i-desc">混沌回响 · 每 8 秒前 2 秒命中伤害 +60%，同名不叠加</div>':item.quality==='ancient'?'<div class="i-desc">远古印记 · 精英与首领增伤 +10%</div>':''}
     <div style="font-size:11.5px;color:var(--ink-soft);margin:3px 0;">基础：${baseParts.join(' · ') || '—'}</div>
     <div style="display:flex;gap:4px;flex-wrap:wrap;margin:4px 0;">${affixesHtml}</div>
     ${
@@ -128,8 +132,8 @@ function wardrobe(save: SaveData, selected: EquipSlot) {
   }).join('');
   return `<div class="wardrobe">
     ${figure}
-    <div class="gear-side">${buttons(['weapon','armor','boots'])}</div>
-    <div class="gear-side">${buttons(['helm','amulet','ring'])}</div>
+    <div class="gear-side">${buttons(['weapon','armor','boots','offhand','shoulder','legs'])}</div>
+    <div class="gear-side">${buttons(['helm','amulet','ring','wrist','belt','ring2'])}</div>
     <span class="robe-title">${armor?.name || '本门道袍'}</span>
   </div>`;
 }
@@ -140,7 +144,10 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
     onDone();
   });
 
-  let tab: 'equipped' | 'bag' | 'gems' | 'sets' = 'equipped';
+  let filter = '';
+  let page = 0;
+  const pageSize = 24;
+  let tab: 'equipped' | 'bag' | 'gems' | 'sets' | 'build' = 'equipped';
   let selected: EquipSlot = 'weapon';
   let preview: EquipSetId = EQUIP_SET_IDS[0];
   let socketingSlot: EquipSlot | null = null;
@@ -156,7 +163,8 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
           <button class="ink-btn ${tab === 'equipped' ? 'primary' : ''}" data-tab="equipped">全身仙装</button>
           <button class="ink-btn ${tab === 'bag' ? 'primary' : ''}" data-tab="bag">行囊 (${bagCount})</button>
           <button class="ink-btn ${tab === 'gems' ? 'primary' : ''}" data-tab="gems">宝石工坊 (${gemTotal})</button>
-          <button class="ink-btn ${tab === 'sets' ? 'primary' : ''}" data-tab="sets">六大套装</button>
+          <button class="ink-btn ${tab === 'sets' ? 'primary' : ''}" data-tab="sets">套装图鉴</button>
+          <button class="ink-btn ${tab==='build'?'primary':''}" data-tab="build">乾坤鼎·预设</button>
         <span>玄铁 <b>${iron}</b></span>
       </div>
     `;
@@ -201,7 +209,7 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
         }
         return `
           <div class="item-card" style="padding:10px;border-left:4px solid ${q.color};">
-            ${renderItemDetails(item, true)}
+            ${renderItemDetails(item, true)}${forge(item,save.realmIndex)}
             <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;">
               ${
                 canSocket
@@ -213,7 +221,7 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
                   ? `<button class="ink-btn" style="padding:3px 8px;font-size:11.5px;" data-add-socket="${slot}">打孔 (40玄铁)</button>`
                   : ''
               }
-              <button class="ink-btn" style="padding:3px 8px;font-size:11.5px;" data-reroll="${slot}">洗炼词条 (25玄铁)</button>
+              <button class="ink-btn" style="padding:3px 8px;font-size:11.5px;" data-reroll="${slot}" ${item.locked||item.affixes.every((_,i)=>item.fixed?.includes(i))?'disabled':''}>洗炼词条 (25玄铁)</button>
               <button class="ink-btn ghost" style="padding:3px 8px;font-size:11.5px;" data-unequip="${slot}">卸下</button>
             </div>
             ${pickerHtml}
@@ -253,7 +261,7 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
             <h4>可替换 · ${EQUIP_SLOT_META[selected].name}（${options.length}）</h4>
             ${options.length ? options.map(item => `
               <div class="item-card gear-option">
-                ${renderItemDetails(item)}
+                ${renderItemDetails(item)}${compare(save,item,stats)}
                 <div style="display:flex;justify-content:flex-end;gap:6px">
                   <button class="ink-btn" data-try="${item.id}" aria-pressed="false">试穿</button>
                   <button class="ink-btn primary" data-equip="${item.id}">穿戴</button>
@@ -265,21 +273,26 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
         ${setSummaryHtml}
       `;
     } else if (tab === 'bag') {
-      const sorted = [...(save.gearBag || [])].sort(
+      const sorted = (save.gearBag || []).filter(g=>!filter || g.slot===filter || g.quality===filter || (filter==='locked' && protectedGear(save,g))).sort(
         (a, b) => QUALITY_ORDER[b.quality] - QUALITY_ORDER[a.quality] || b.realmLevel - a.realmLevel
       );
+      const pages = Math.max(1,Math.ceil(sorted.length/pageSize));
+      page = Math.min(page,pages-1);
       const listHtml =
         sorted.length === 0
-          ? `<div class="item-card" style="padding:14px;text-align:center;color:var(--ink-soft);">行囊空空如也，快去挑战苦难秘境或镇妖仙塔爆满地光柱吧！</div>`
-          : sorted
+          ? `<div class="item-card" style="padding:14px;text-align:center;color:var(--ink-soft);">没有符合条件的装备。</div>`
+          : sorted.slice(page*pageSize,(page+1)*pageSize)
               .map((item) => {
                 const q = EQUIP_QUALITY_META[item.quality];
                 return `
                   <div class="item-card" style="padding:9px 10px;border-left:4px solid ${q.color};">
-                    ${renderItemDetails(item)}
-                    <div style="display:flex;gap:6px;margin-top:7px;">
+                    ${renderItemDetails(item)}${compare(save,item,stats)}
+                    <div class="craft-actions">
+                      <button class="ink-btn" data-lock="${item.id}">${item.locked?'取消收藏':'收藏'}</button>
+                      ${item.legendaryKey && !save.powers?.includes(item.legendaryKey) && !protectedGear(save,item)?`<button class="ink-btn" data-extract="${item.id}">萃取</button>`:''}
+                      ${item.setId && !protectedGear(save,item)?`<select data-target="${item.id}">${EQUIP_SLOTS.filter(x=>x!==item.slot).map(x=>`<option value="${x}">${EQUIP_SLOT_META[x].name}</option>`).join('')}</select><button class="ink-btn" data-convert="${item.id}">转换 · 80 铁</button>`:''}
                       <button class="ink-btn primary" style="padding:3px 10px;font-size:11.5px;" data-equip="${item.id}">穿戴</button>
-                      <button class="ink-btn ghost" style="padding:3px 10px;font-size:11.5px;" data-salvage="${item.id}">分解 (+${q.salvageIron}玄铁)</button>
+                      <button class="ink-btn ghost" style="padding:3px 10px;font-size:11.5px;" data-salvage="${item.id}" ${protectedGear(save,item)?'disabled':''}>分解 (+${q.salvageIron}玄铁)</button>
                     </div>
                   </div>
                 `;
@@ -288,9 +301,13 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
 
       content = `
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+           ${pages>1?`<button class="ink-btn" data-page="-1" ${page?'':'disabled'}>上页</button>${page+1}/${pages}<button class="ink-btn" data-page="1" ${page+1<pages?'':'disabled'}>下页</button>`:''}
+          <select data-filter><option value="">全部装备</option><option value="locked">收藏与预设</option>
+          ${EQUIP_SLOTS.map(k=>`<option value="${k}">${EQUIP_SLOT_META[k].name}</option>`).join('')}
+          ${Object.entries(EQUIP_QUALITY_META).map(([k,v])=>`<option value="${k}">${v.name}</option>`).join('')}</select>
           <button class="ink-btn" data-salvage-bulk="wb">一键分解白/蓝装</button>
           <button class="ink-btn" data-salvage-bulk="wby">一键分解白/蓝/黄装</button>
-          <span style="font-size:11px;color:var(--ink-soft);align-self:center;">（分解自动无损返还镶嵌宝石）</span>
+          <span style="font-size:11px;color:var(--ink-soft);align-self:center;">批量分解作用于整个行囊，保护收藏与预设，返还宝石</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:8px;max-height:360px;overflow-y:auto;">
           ${listHtml}
@@ -342,6 +359,8 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
           ${gemCards}
         </div>
       `;
+    } else if (tab==='build') {
+      content=buildPanel(save);
     } else {
       const def = EQUIP_SETS[preview];
       const worn = stats.activeSets[preview] || 0;
@@ -351,6 +370,8 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
           <span class="robe-title">${def.name} · 试穿</span>
         </div>
         <section class="gear-detail">
+          <button class="ink-btn jade" data-focus>${save.focusSet===preview?'取消追踪':'追踪此套装'}</button>
+          <span class="i-desc">套装掉落时 60% 定向 · 当前${save.focusSet?EQUIP_SETS[save.focusSet].name:'未追踪'}</span>
           <div class="set-choices">${EQUIP_SET_IDS.map(id => `
             <button data-preview="${id}" aria-pressed="${preview === id}">
               ${setArt(id, 40)}${EQUIP_SETS[id].name}
@@ -367,6 +388,20 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
     }
 
     body.innerHTML = headerStats + content;
+    bindForge(body,save,selected,render);
+    const dropdown=body.querySelector<HTMLSelectElement>('[data-filter]');
+    if(dropdown){dropdown.value=filter;dropdown.onchange=()=>{filter=dropdown.value;page=0;render()}}
+    body.querySelectorAll<HTMLButtonElement>('[data-page]').forEach(btn=>btn.onclick=()=>{
+      page+=Number(btn.dataset.page);
+      render();
+    });
+    body.querySelector('[data-focus]')?.addEventListener('click',()=>{
+      save.focusSet=save.focusSet===preview?undefined:preview;
+      SaveManager.save(save);
+      render();
+    });
+    const previewButton = body.querySelector<HTMLElement>('[data-preview][aria-pressed=true]');
+    if(previewButton)previewButton.parentElement!.scrollTop=previewButton.offsetTop-previewButton.parentElement!.offsetTop;
     const portrait = body.querySelector<HTMLCanvasElement>('.robe');
     if (portrait) paintPortrait(portrait, save.equippedGear ?? {}, tab === 'sets' ? preview : undefined);
 
@@ -468,7 +503,7 @@ export function openEquipmentModal(save: SaveData, onDone: () => void): void {
         if (!item) return;
         if (rerollGearItem(save, item)) {
           AudioEngine.playClick();
-          showToast(`已重铸【${item.name}】的全部随机词条！`);
+          showToast(`已重铸【${item.name}】的未锁定词条！`);
           render();
         } else {
           showToast('淬炼玄铁不足（需要 25 玄铁）！');

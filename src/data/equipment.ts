@@ -1,3 +1,5 @@
+import { SCHOOL_LABEL } from './realms';
+import type { ElementSchool } from '../types/game';
 import {
   DifficultyLevel,
   EquipAffix,
@@ -108,7 +110,7 @@ export const DIFFICULTY_TIERS: DifficultyConfig[] = [
   },
 ];
 
-export const EQUIP_SLOTS: EquipSlot[] = ['weapon', 'armor', 'boots', 'helm', 'amulet', 'ring'];
+export const EQUIP_SLOTS: EquipSlot[] = ['weapon', 'armor', 'boots', 'helm', 'amulet', 'ring', 'offhand', 'shoulder', 'wrist', 'belt', 'legs', 'ring2'];
 
 export const EQUIP_SLOT_META: Record<
   EquipSlot,
@@ -119,6 +121,12 @@ export const EQUIP_SLOT_META: Record<
   boots: { name: '法靴', icon: '👢', category: 'armor' },
   helm: { name: '冠冕', icon: '👑', category: 'armor' },
   amulet: { name: '玉佩', icon: '🧿', category: 'jewelry' },
+  offhand: { name: '副手', icon: '◇', category: 'weapon' },
+  shoulder: { name: '护肩', icon: '◇', category: 'armor' },
+  wrist: { name: '护腕', icon: '◇', category: 'armor' },
+  belt: { name: '腰带', icon: '◇', category: 'armor' },
+  legs: { name: '护腿', icon: '◇', category: 'armor' },
+  ring2: { name: '副戒', icon: '◇', category: 'jewelry' },
   ring: { name: '纳戒', icon: '💍', category: 'jewelry' },
 };
 
@@ -131,6 +139,8 @@ export const EQUIP_QUALITY_META: Record<
   yellow: { name: '玄稀', color: '#b7791f', beamColor: '#ffd35c', salvageIron: 22, affixCount: 3 },
   orange: { name: '暗金传奇', color: '#d95f18', beamColor: '#ff8a2b', salvageIron: 55, affixCount: 4 },
   set: { name: '仙宗套装', color: '#1b8a4b', beamColor: '#2de37e', salvageIron: 65, affixCount: 4 },
+  ancient: { name: '远古仙器', color: '#8441af', beamColor: '#db91ff', salvageIron: 220, affixCount: 6 },
+  chaos: { name: '混沌神器', color: '#a23273', beamColor: '#ffc1e1', salvageIron: 360, affixCount: 7 },
   primal: { name: '太古洪荒', color: '#c82333', beamColor: '#ff334b', salvageIron: 140, affixCount: 5 },
 };
 
@@ -142,10 +152,12 @@ export interface EquipSetDef {
   bonus2: string;
   bonus4: string;
   bonus6: string;
-  pieceNames: Record<EquipSlot, string>;
+  pieceNames: Partial<Record<EquipSlot, string>>;
+  school?: ElementSchool;
+  path?: 1 | 2;
 }
 
-export const EQUIP_SETS: Record<EquipSetId, EquipSetDef> = {
+const classics: Record<string, EquipSetDef> = {
   set_sword: {
     id: 'set_sword',
     name: '太虚剑仙套',
@@ -250,14 +262,37 @@ export const EQUIP_SETS: Record<EquipSetId, EquipSetDef> = {
   },
 };
 
-export const EQUIP_SET_IDS: EquipSetId[] = [
-  'set_sword',
-  'set_fire',
-  'set_blood',
-  'set_summon',
-  'set_frost',
-  'set_treasure',
-];
+const paths: Record<ElementSchool, [string,string]> = {
+  sword: ['万剑归宗','无影剑仙'], blade: ['血海魔尊','破天狂刀'],
+  spear: ['龙胆战神','百鸟朝凤'], fist: ['金刚不灭','震山撼岳'],
+  palm: ['如来神掌','排山倒海'], finger: ['六脉神通','封天绝脉'],
+  fire: ['九阳焚世','凤凰涅槃'], water: ['冰封万里','沧海潮生'],
+  thunder: ['九霄雷帝','万雷天牢'], wind: ['风神降世','虚空行者'],
+  wood: ['万灵召唤','万毒噬心'], earth: ['不动明王','大地之怒'],
+};
+export const schoolProcs: Record<ElementSchool,string> = {
+  sword:'召来三柄追踪飞剑', blade:'施加流血并恢复 6% 生命', spear:'破甲三层并追加 120% 攻击',
+  fist:'获得 15% 生命护盾并积累内劲', palm:'震退周围小怪并施加寒霜', finger:'破甲并减少绝技冷却 1 秒',
+  fire:'引燃附近敌人并叠加三层灼烧', water:'寒霜减速周围敌人，恢复 15% 灵力',
+  thunder:'雷击附近三敌，各造成 150% 攻击伤害', wind:'身法冷却减少 1 秒，回复 2 点神通',
+  wood:'召唤两只灵傀助战 6 秒', earth:'获得 20% 生命护盾并唤出石傀',
+};
+export const EQUIP_SETS = classics as Record<EquipSetId, EquipSetDef>;
+for (const school of Object.keys(paths) as ElementSchool[]) {
+  for (const path of [1,2] as const) {
+    const id: EquipSetId = `path_${school}_${path}`;
+    const name = paths[school][path-1], label = SCHOOL_LABEL[school];
+    EQUIP_SETS[id] = { id, name, school, path, color: path === 1 ? '#14705c' : '#aa5822',
+      schoolHint: label, pieceNames: {},
+      bonus2: label + '伤害 +30%',
+      bonus4: path === 1 ? label + '命中每 2 秒' + schoolProcs[school] : '身法冷却减少 35%，施放获得 12% 生命护盾',
+      bonus6: path === 1 ? label + '每 8 次命中引发 300% 攻击的范围爆发' : '施放身法后 4 秒，' + label + '伤害翻倍，暴击率 +20%，首次命中' + schoolProcs[school],
+    };
+  }
+}
+export const EQUIP_SET_IDS = Object.keys(EQUIP_SETS) as EquipSetId[];
+export const pieceName = (id: EquipSetId, slot: EquipSlot) =>
+  EQUIP_SETS[id].pieceNames[slot] ?? EQUIP_SETS[id].name + EQUIP_SLOT_META[slot].name;
 
 export interface LegendaryPowerDef {
   key: string;
@@ -266,6 +301,12 @@ export interface LegendaryPowerDef {
 }
 
 export const LEGENDARY_POWERS: LegendaryPowerDef[] = [
+  { key: 'leg_reap', namePrefix: '断魂', desc: '传奇特效：对生命低于 30% 的目标命中伤害 +50%' },
+  { key: 'leg_swarm', namePrefix: '御灵', desc: '传奇特效：主动施放绝技时在身旁召来一只幽魂，持续 8 秒' },
+  { key: 'leg_barrier', namePrefix: '镇岳', desc: '传奇特效：每次入战获得最大生命 30% 的护盾' },
+  { key: 'leg_escape', namePrefix: '踏虚', desc: '传奇特效：施放身法时至少获得 1.2 秒无敌' },
+  { key: 'leg_spring', namePrefix: '归元', desc: '传奇特效：每次击杀回复最大灵力的 5%' },
+  { key: 'leg_haste', namePrefix: '流光', desc: '传奇特效：身法后 4 秒内普攻间隔缩短 30%' },
   { key: 'leg_multishot', namePrefix: '千机', desc: '传奇特效：普攻与绝技额外发射 +2 道弹道' },
   { key: 'leg_kill_cd', namePrefix: '无影', desc: '传奇特效：每击杀 1 名敌人，全技能冷却立即缩减 0.35 秒' },
   { key: 'leg_crit_shield', namePrefix: '玄武', desc: '传奇特效：每次暴击立即获得 3% 最大生命值护盾' },
@@ -347,12 +388,18 @@ const GENERIC_SLOT_NOUNS: Record<EquipSlot, string[]> = {
   boots: ['法靴', '云履', '疾步靴'],
   helm: ['道冠', '玉冕', '战盔'],
   amulet: ['玉佩', '护符', '灵坠'],
+  offhand: ['副手'],
+  shoulder: ['护肩'],
+  wrist: ['护腕'],
+  belt: ['腰带'],
+  legs: ['护腿'],
+  ring2: ['副戒'],
   ring: ['纳戒', '指环', '道戒'],
 };
 
 let equipSeq = 1;
 
-function rollSingleAffix(realmLevel: number, isPrimal: boolean): EquipAffix {
+export function rollSingleAffix(realmLevel: number, isPrimal: boolean): EquipAffix {
   const scale = Math.pow(1.42, realmLevel);
   const mult = isPrimal ? 1.45 : 0.75 + Math.random() * 0.5;
   const pick = Math.floor(Math.random() * 10);
@@ -400,10 +447,21 @@ function rollSingleAffix(realmLevel: number, isPrimal: boolean): EquipAffix {
   }
 }
 
+export function gearBase(slot: EquipSlot, realm: number, quality: EquipQuality) {
+  const power = {white:0.75,blue:1,yellow:1.25,orange:1.55,set:1.65,primal:2.1,ancient:2.4,chaos:2.8};
+  const scale = Math.pow(1.48,realm)*power[quality];
+  const cat = EQUIP_SLOT_META[slot].category;
+  return {
+    baseAtk:cat==='armor'?undefined:Math.round((cat==='weapon'?28:14)*scale),
+    baseHp:cat==='weapon'?undefined:Math.round((cat==='armor'?160:85)*scale),
+    baseDef:cat==='armor'?Math.round(12*scale):undefined,
+  };
+}
+
 export function rollEquipmentDrop(
   realmLevel: number,
   mfPct: number,
-  forcedQuality?: EquipQuality
+  forcedQuality?: EquipQuality, focus?: EquipSetId
 ): EquipItem {
   const slot = EQUIP_SLOTS[Math.floor(Math.random() * EQUIP_SLOTS.length)];
   const mfFactor = 1 + Math.max(0, mfPct) / 100;
@@ -424,29 +482,8 @@ export function rollEquipmentDrop(
     else quality = 'white';
   }
 
-  const isPrimal = quality === 'primal';
-  const qualPower: Record<EquipQuality, number> = {
-    white: 0.75,
-    blue: 1.0,
-    yellow: 1.25,
-    orange: 1.55,
-    set: 1.65,
-    primal: 2.1,
-  };
-  const scale = Math.pow(1.48, realmLevel) * qualPower[quality];
-
-  let baseAtk: number | undefined;
-  let baseHp: number | undefined;
-  let baseDef: number | undefined;
-  if (slot === 'weapon') {
-    baseAtk = Math.round(28 * scale);
-  } else if (slot === 'armor' || slot === 'helm' || slot === 'boots') {
-    baseHp = Math.round(160 * scale);
-    baseDef = Math.round(12 * scale);
-  } else {
-    baseAtk = Math.round(14 * scale);
-    baseHp = Math.round(85 * scale);
-  }
+  const isPrimal = ['primal','ancient','chaos'].includes(quality);
+  const base = gearBase(slot,realmLevel,quality);
 
   let name = '';
   let setId: EquipSetId | undefined;
@@ -454,14 +491,14 @@ export function rollEquipmentDrop(
   let legendaryDesc: string | undefined;
 
   if (quality === 'set' || (quality === 'primal' && Math.random() < 0.55)) {
-    setId = EQUIP_SET_IDS[Math.floor(Math.random() * EQUIP_SET_IDS.length)];
-    name = `${isPrimal ? '太古·' : ''}${EQUIP_SETS[setId].pieceNames[slot]}`;
-  } else if (quality === 'orange' || quality === 'primal') {
+    setId = focus && Math.random() < 0.6 ? focus : EQUIP_SET_IDS[Math.floor(Math.random() * EQUIP_SET_IDS.length)];
+    name = `${isPrimal ? '太古·' : ''}${pieceName(setId, slot)}`;
+  } else if (quality === 'orange' || isPrimal) {
     const leg = LEGENDARY_POWERS[Math.floor(Math.random() * LEGENDARY_POWERS.length)];
     legendaryKey = leg.key;
     legendaryDesc = leg.desc;
     const noun = GENERIC_SLOT_NOUNS[slot][Math.floor(Math.random() * GENERIC_SLOT_NOUNS[slot].length)];
-    name = `${isPrimal ? '太古·' : ''}${leg.namePrefix}${noun}`;
+    name = `${isPrimal ? EQUIP_QUALITY_META[quality].name+'·' : ''}${leg.namePrefix}${noun}`;
   } else {
     const pre = GENERIC_PREFIXES[Math.floor(Math.random() * GENERIC_PREFIXES.length)];
     const noun = GENERIC_SLOT_NOUNS[slot][Math.floor(Math.random() * GENERIC_SLOT_NOUNS[slot].length)];
@@ -475,7 +512,7 @@ export function rollEquipmentDrop(
   }
 
   let maxSockets = 0;
-  if (quality === 'primal') maxSockets = 3;
+  if (isPrimal) maxSockets = 3;
   else if (quality === 'set' || quality === 'orange') maxSockets = Math.random() < 0.55 ? 2 : 3;
   else if (quality === 'yellow') maxSockets = Math.random() < 0.6 ? 1 : 2;
   else if (quality === 'blue') maxSockets = Math.random() < 0.5 ? 1 : 0;
@@ -489,21 +526,22 @@ export function rollEquipmentDrop(
     setId,
     legendaryKey,
     legendaryDesc,
-    baseAtk,
-    baseHp,
-    baseDef,
+    ...base,
     affixes,
     maxSockets,
     gems: [],
   };
 }
 
+export const highGrade = (item: EquipItem) => ['primal','ancient','chaos'].includes(item.quality);
+
 export function rerollGearAffixes(item: EquipItem): void {
-  const isPrimal = item.quality === 'primal';
+  const isPrimal = highGrade(item);
+  const old = item.affixes;
   const count = item.affixes.length || EQUIP_QUALITY_META[item.quality].affixCount;
   item.affixes = [];
   for (let i = 0; i < count; i++) {
-    item.affixes.push(rollSingleAffix(item.realmLevel, isPrimal));
+    item.affixes.push(item.fixed?.includes(i) ? old[i] : rollSingleAffix(item.realmLevel, isPrimal));
   }
 }
 

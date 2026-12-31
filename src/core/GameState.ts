@@ -1,3 +1,4 @@
+import { jewelPower, protectedGear } from './Progression';
 import {
   EQUIP_QUALITY_META,
   EQUIP_SLOT_META,
@@ -35,7 +36,8 @@ import { generateYongningMap } from '../world/MapGenerator';
 import { SaveManager } from './SaveManager';
 
 export function migrateSave(save: SaveData): SaveData {
-  save.version = 4;
+  save.version = 5;
+  save.seals ??= 3;
   for (const sc of ALL_SCHOOLS) {
     if (typeof save.baseAptitude[sc] !== 'number') {
       save.baseAptitude[sc] = 16 + Math.floor(Math.random() * 14);
@@ -152,7 +154,8 @@ export function createNewSave(
   });
 
   const save: SaveData = {
-    version: 2,
+    version: 5,
+    seals: 3,
     slotId,
     updatedAt: Date.now(),
     name: name.trim() || '青云散人',
@@ -443,14 +446,17 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     expPct += save.monthlyBuff.expPct;
   }
 
-  // 阶段 7：6 部位暗黑仙装 + 宝石镶嵌 + 套装 2/4/6 件加成 + 传奇特效
+  // 阶段 7：12 部位暗黑仙装 + 宝石镶嵌 + 套装 2/4/6 件加成 + 传奇特效
   if (save.equippedGear) {
     for (const slot of EQUIP_SLOTS) {
       const item = save.equippedGear[slot];
       if (!item) continue;
-      if (item.baseAtk) atk += item.baseAtk;
-      if (item.baseHp) hp += item.baseHp;
-      if (item.baseDef) def += item.baseDef;
+      if (item.quality === 'ancient') eliteDmgPct += 10;
+      if (item.quality === 'chaos' && !legendaryEffects.includes('chaos_echo')) legendaryEffects.push('chaos_echo');
+      const temper = 1 + (item.temper ?? 0) * 0.08;
+      if (item.baseAtk) atk += item.baseAtk * temper;
+      if (item.baseHp) hp += item.baseHp * temper;
+      if (item.baseDef) def += item.baseDef * temper;
       if (item.setId) {
         activeSets[item.setId] = (activeSets[item.setId] || 0) + 1;
       }
@@ -527,6 +533,23 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     speedPct += 0.15;
   }
   if ((activeSets.set_treasure || 0) >= 4) mfPct += 120;
+  for (const key of save.cube ?? []) if (!legendaryEffects.includes(key)) legendaryEffects.push(key);
+  for (const key of save.socketed ?? []) {
+    const power = jewelPower(save,key);
+    if (key === 'bolt') chainLightningPct += power;
+    if (key === 'time') cdReducePct += power / 2;
+    if (key === 'gold') { mfPct += power * 2; speedPct += power / 200; }
+  }
+  const [attack = 0, guard = 0, spirit = 0, fortune = 0] = save.fruit ?? [];
+  atkPct += attack * 0.01;
+  hpPct += guard * 0.015;
+  mpPct += spirit * 0.01;
+  cdReducePct += spirit * 0.2;
+  mfPct += fortune * 2;
+  if (attack >= 10) eliteDmgPct += 15;
+  if (guard >= 10) dmgReducePct += 8;
+  if (spirit >= 10) chainLightningPct += 12;
+  if (fortune >= 10) expPct += 0.2;
   if (legendaryEffects.includes('leg_boss_slayer')) eliteDmgPct += 45;
   if (legendaryEffects.includes('leg_gold_nova')) mfPct += 60;
 
@@ -772,6 +795,12 @@ export function gainExp(save: SaveData, rawAmount: number): number {
   const stats = computePlayerStats(save);
   const actual = Math.round(rawAmount * (1 + stats.expPct));
   const maxExp = getCurrentMaxExp(save);
+  if (save.realmIndex === REALMS.length - 1 && save.subStage === 2) {
+    const overflow = Math.max(0,save.exp + actual - maxExp);
+    const total = (save.fruitXp ?? 0) + overflow;
+    save.fruitPoints = (save.fruitPoints ?? 0) + Math.floor(total/maxExp);
+    save.fruitXp = total % maxExp;
+  }
   save.exp = Math.min(maxExp, save.exp + actual);
   return actual;
 }
@@ -878,6 +907,7 @@ export function salvageGearItem(save: SaveData, itemId: string): number {
   const idx = save.gearBag.findIndex((g) => g.id === itemId);
   if (idx < 0) return 0;
   const item = save.gearBag[idx];
+  if (protectedGear(save,item)) return 0;
   // 返还镶嵌中的宝石，防止误损
   for (const gem of item.gems) {
     addGem(save, gem.color, gem.tier, 1);
@@ -894,7 +924,7 @@ export function salvageGearByQualities(save: SaveData, qualities: EquipQuality[]
   let count = 0;
   let iron = 0;
   for (const item of save.gearBag) {
-    if (qualities.includes(item.quality)) {
+    if (qualities.includes(item.quality) && !protectedGear(save,item)) {
       for (const gem of item.gems) {
         addGem(save, gem.color, gem.tier, 1);
       }
@@ -919,6 +949,7 @@ export function addGearSocket(save: SaveData, item: EquipItem): boolean {
 }
 
 export function rerollGearItem(save: SaveData, item: EquipItem): boolean {
+  if (item.locked || item.affixes.every((_,i)=>item.fixed?.includes(i))) return false;
   const cost = 25;
   if ((save.forgeIron || 0) < cost) return false;
   save.forgeIron = (save.forgeIron || 0) - cost;

@@ -1,5 +1,9 @@
+import { events, jewelDefs, jewelPower, realms, rollRift } from '../core/Progression';
+import type { CombatConfig } from '../combat/CombatEngine';
+import { GEM_COLORS } from '../data/equipment';
+import { REALMS } from '../data/realms';
 import { FRONTIERS, frontierBoss, frontierPool } from '../data/frontier';
-import { beastArt } from '../art/Atlas';
+import { beastArt, gemArt } from '../art/Atlas';
 import { createArtifactSvg } from '../art/Sprites';
 import { AudioEngine } from '../core/AudioEngine';
 import { addLog } from '../core/GameState';
@@ -261,5 +265,89 @@ export function openCodexAndAchievementModal(save: SaveData, onRefresh: () => vo
     });
   };
 
+  render();
+}
+
+export function openRiftModal(save: SaveData, start:(config:CombatConfig)=>void, refresh:()=>void) {
+  const {backdrop,body}=createModal('太虚幻境 · 道果与星砂',refresh);
+  const next=(save.riftFloor??0)+1;
+  let tab=0, floor=next;
+  function render(){
+    const tokens=save.seals??3;
+    const dust=save.dust??0;
+    const points=save.fruitPoints??0;
+    body.innerHTML=`<div class="gear-tabs">
+      ${['太虚幻境','传奇宝石','道果'].map((name,i)=>`<button class="ink-btn ${i===tab?'primary':''}" data-rift-tab="${i}">${name}</button>`).join('')}
+      <span>太虚令 ${tokens} · 星砂 ${dust} · 道果 ${points}</span></div>`;
+    if(tab===0) {
+      body.innerHTML+=`<div class="rift-banner"><strong>最高通关 · ${next-1} 层</strong>
+        <p>当前境界 · ${REALMS[save.realmIndex].name}　清剿两波妖潮，踏入传送阵挑战守护者。青阵回灵，红阵蚀骨。</p>
+        <label>挑战层数 <select data-floor>${Array.from({length:next},(_,i)=>`<option ${floor===next-i?'selected':''}>${next-i}</option>`).join('')}</select></label>
+        <button class="ink-btn jade" data-rift="normal" ${tokens?'':'disabled'}>普通 · 1 令</button>
+        <button class="ink-btn primary" data-rift="timed" ${tokens?'':'disabled'}>限时 180 秒 · 1 令</button>
+      </div>
+      <p class="i-desc">初始赠送 3 令。幻境外击败首领必得，精英有概率掉落。入场扣令，失败不退。限时胜利额外获得 3 星砂。</p>
+      <p class="i-desc">通关必得太古或更高品质装备、玄铁和未收集的传奇宝石，集齐后改为星砂。第 3 层起可得远古仙器，第 5 层起击败隐藏双王必得混沌神器。</p>
+      <div class="forge-grid">${realms.map(([name,rule])=>`<div class="item-card"><b>${name}</b> · ${rule}</div>`).join('')}</div>`;
+    } else if(tab===1){
+      body.innerHTML+=`<p class="i-desc">幻境通关收集，最多激活 3 颗。每级效力 +0.2，25 / 50 / 100 级额外 +5，最高 150 级。</p>
+      <div class="forge-grid">${Object.entries(jewelDefs).map(([key,[name,desc]],i)=>{
+        const lv=save.jewels?.[key]??0, active=save.socketed?.includes(key);
+        const cost=1+Math.floor(lv/25);
+        const value=jewelPower(save,key);
+        const effect=key==='gold'?`寻宝 +${(2*value).toFixed(1)}%，移速 +${(value/2).toFixed(1)}%`:
+          (key==='kill'?'满连杀 +':key==='life'?'恢复上限的 ':'+')+(key==='time'?value/2:value).toFixed(1)+'%';
+        return `<section class="item-card"><b>${gemArt(GEM_COLORS[i%5],24)} ${name} · ${lv?'Lv.'+lv:'未获得'}</b>
+          <p>${desc} ${lv?effect:''}</p>
+          ${lv?`<button class="ink-btn ${active?'jade':''}" data-jewel="${key}">${active?'已激活 · 卸下':'激活'}</button>
+          <button class="ink-btn" data-up="${key}" ${dust<cost||lv>=150?'disabled':''}>${lv>=150?'满级':'升级 · '+cost+' 星砂'}</button>`:''}</section>`;
+      }).join('')}</div>`;
+    } else {
+      body.innerHTML+=`<p class="i-desc">每层幻境首次通关获得 1 道果。最高境界后期修为溢出每满一条再得 1 点，每路上限 50。每路投入 10 点解锁额外能力。</p>
+      <p>溢出修为 ${save.fruitXp||0} / ${REALMS[REALMS.length-1].maxExp[2]}　<button class="ink-btn" data-refund>免费重置</button></p>
+      <div class="forge-grid">${[['攻伐','攻击 +1%','精英增伤 +15%'],['御守','生命 +1.5%','减伤 +8%'],['神通','灵力 +1%，冷却缩减 +0.2%','雷链概率 +12%'],['造化','寻宝 +2%','修为 +20%']].map(([name,bonus,node],i)=>{
+        const lv=save.fruit?.[i]??0;
+        return `<section class="item-card"><div class="storage-row"><b>${name} · ${lv}/50</b><button class="ink-btn jade" data-fruit="${i}" ${points&&lv<50?'':'disabled'}>投入 1 点</button></div>每点 ${bonus}<p>${lv>=10?'已解锁':'10 点'} · ${node}</p></section>`;
+      }).join('')}</div>`;
+    }
+  }
+  body.onchange=e=>{const el=e.target as HTMLSelectElement;if(el.matches('[data-floor]'))floor=Number(el.value)};
+  body.onclick=e=>{
+    const button=(e.target as HTMLElement).closest('button');
+    if(!button||button.disabled)return;
+    const d=button.dataset;
+    if(d.riftTab!==undefined)tab=Number(d.riftTab);
+    if(d.rift && (save.seals??3)>0 && Number.isInteger(floor) && floor>=1 && floor<=next){
+      const rift=rollRift(floor,d.rift==='timed');
+      const frontier=Math.floor(Math.random()*FRONTIERS.length);
+      const [name,rule]=realms[rift.theme];
+      save.seals=(save.seals??3)-1;
+      SaveManager.save(save);
+      backdrop.remove();
+      start({rift,frontier,realmLevel:save.realmIndex,totalStages:2,title:name+' '+floor+'层'});
+      showToast([rule,events[rift.event],rift.hidden?'隐世双王降临':''].filter(Boolean).join(' · '),4500);
+      return;
+    }
+    if(d.jewel && save.jewels?.[d.jewel]){
+      const list=save.socketed??=[];
+      if(list.includes(d.jewel))save.socketed=list.filter(k=>k!==d.jewel);
+      else if(list.length<3)list.push(d.jewel);
+      else showToast('最多激活三颗，请先卸下一颗');
+    }
+    if(d.up && save.jewels?.[d.up]){
+      const lv=save.jewels[d.up], cost=1+Math.floor(lv/25);
+      if(lv<150 && (save.dust??0)>=cost){save.dust=(save.dust??0)-cost;save.jewels[d.up]++}
+    }
+    if(d.fruit!==undefined && (save.fruitPoints??0)>0){
+      const a=save.fruit??=[0,0,0,0], i=Number(d.fruit);
+      if(a[i]<50){a[i]++;save.fruitPoints=(save.fruitPoints??0)-1}
+    }
+    if(d.refund!==undefined){
+      save.fruitPoints=(save.fruitPoints??0)+(save.fruit??[]).reduce((a,b)=>a+b,0);
+      save.fruit=[0,0,0,0];
+    }
+    SaveManager.save(save);
+    render();
+  };
   render();
 }

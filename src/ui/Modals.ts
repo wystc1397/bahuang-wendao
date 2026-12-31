@@ -324,6 +324,10 @@ export function openCharacterModal(
           const idx = save.skillBag.findIndex((x) => x.uid === uid);
           if (idx < 0) return;
           const sk = save.skillBag[idx];
+          if (Object.values(save.presets??{}).some(p=>p.skills.includes(sk.uid))) {
+            showToast('预设中的功法不可分解，请先清空对应预设');
+            return;
+          }
           const val = Math.max(25, Math.round(sk.price * 0.25));
           save.skillBag.splice(idx, 1);
           save.daoEssence = (save.daoEssence || 0) + val;

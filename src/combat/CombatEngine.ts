@@ -1,3 +1,4 @@
+import { jewelPower, lootRule, realms, Rift } from '../core/Progression';
 import { drawMandala, drawSpell, SpellEffects } from '../art/Spells';
 import { Actor, Cultivator, DEATH_TIME, drawActor, Motion } from '../art/Actors';
 import { paintArena } from '../art/Scenery';
@@ -30,6 +31,7 @@ import {
 } from '../types/game';
 
 export interface CombatConfig {
+  rift?: Rift;
   frontier?: number;
   speciesId?: string;
   realmLevel: number;
@@ -62,6 +64,11 @@ export interface CombatConfig {
 }
 
 export interface CombatResult {
+  damage: number;
+  duration: number;
+  kills: number;
+  seals: number;
+  peak: number;
   victory: boolean;
   hpRatio: number;
   mpRatio: number;
@@ -399,6 +406,26 @@ export class CombatEngine {
   private readonly motion = new Motion();
   private readonly spellEffects = new SpellEffects();
   private elapsed = 0;
+  private damage = 0;
+  private peak = 0;
+  private kills = 0;
+  private seals = 0;
+  private lastStep = -10;
+  private nextProc: Partial<Record<ElementSchool,number>> = {};
+  private stepProcs = new Set<ElementSchool>();
+  private pathHits: Partial<Record<ElementSchool, number>> = {};
+  private revived = false;
+  private hazard = 2;
+  private waveSize = 0;
+  private riftZones: {x:number;y:number;spring:boolean}[]=[];
+  private zoneTick = 0;
+  private gems: Record<string, number> = {};
+  private recordHit(target: EnemyEntity, amount: number) {
+    const hit = Math.min(Math.max(target.hp,0),amount);
+    this.damage += hit;
+    this.peak = Math.max(this.peak,hit);
+    target.hp -= amount;
+  }
   private fallen: { enemy: EnemyEntity; age: number }[] = [];
   private ending?: { result: CombatResult; age: number };
   private paused = false;
@@ -434,11 +461,13 @@ export class CombatEngine {
     this.save = save;
     this.stats = computePlayerStats(save);
     this.config = config;
+    for (const key of save.socketed ?? []) this.gems[key] = jewelPower(save,key);
     this.onHudUpdate = onHudUpdate;
     this.onFinish = onFinish;
 
     this.hp = this.stats.hp;
     this.mp = this.stats.mp;
+    if (this.stats.legendaryEffects.includes('leg_barrier')) this.addShield(this.stats.maxHp*0.3);
     this.hpPills = getMaterialCount(save, 'pill_hp_1');
     this.mpPills = getMaterialCount(save, 'pill_mp_1');
     this.activeSlotIdx = save.activeArtifactSlot || 0;
@@ -510,6 +539,7 @@ export class CombatEngine {
     if (!this.nextStagePortal || this.finished) return;
     this.nextStagePortal = null;
     this.stageIndex++;
+    if (this.config.rift?.event === 0) this.hp = Math.min(this.stats.maxHp,this.hp+this.stats.maxHp*0.3);
     this.fallen = [];
     this.currentWave = 1;
     const isFinalBossStage = this.stageIndex === this.totalStages;
@@ -671,6 +701,7 @@ export class CombatEngine {
     if (!this.consumeResource(sk.mpCost)) return;
     this.cdSpecial = this.calcCooldown(sk);
     this.castSpecial(sk);
+    if (this.stats.legendaryEffects.includes('leg_swarm')) this.spawnMinion(this.px,this.py,this.stats.atk,8,'ghost');
 
     // 【焚天炎帝套】6件：释放绝技额外召唤 3 颗焚天陨星轰炸全场
     if ((this.stats.activeSets.set_fire || 0) >= 6 && this.enemies.length > 0) {
@@ -723,8 +754,15 @@ export class CombatEngine {
     if (!this.consumeResource(sk.mpCost)) return;
     let cd = this.calcCooldown(sk);
     if (this.hasDestiny('destiny_swift_step')) cd *= 0.8;
+    if (Object.entries(this.stats.activeSets).some(([id,n])=>id.endsWith('_2') && n >= 4)) {
+      cd *= 0.65;
+      this.addShield(this.stats.maxHp * 0.12);
+    }
+    this.lastStep = this.elapsed;
+    this.stepProcs.clear();
     this.cdMotion = cd;
     this.castMotion(sk);
+    if (this.stats.legendaryEffects.includes('leg_escape')) this.invulnTimer=Math.max(this.invulnTimer,1.2);
 
     // 【太虚剑仙套】4件：施放身法立即召唤 6 柄巡航追踪飞剑
     if ((this.stats.activeSets.set_sword || 0) >= 4) {
@@ -964,6 +1002,7 @@ export class CombatEngine {
     kind: 'wood' | 'earth' | 'ghost' = 'wood'
   ): void {
     if (this.minions.length >= 10) this.minions.shift();
+    damage *= 1 + (this.gems.army || 0)/100;
     this.minions.push({ motion: new Motion(), x, y, life, fireCd: 0.4, damage, radius: kind === 'earth' ? 16 : 13, kind });
     this.spawnBurst(x, y, kind === 'ghost' ? '#9b6ad6' : kind === 'earth' ? '#b88b4a' : '#2d8659', 10);
   }
@@ -1733,6 +1772,71 @@ export class CombatEngine {
     }
   }
 
+  private schoolProc(e: EnemyEntity, school: ElementSchool) {
+    const near = this.enemies.filter(t=>t.hp>0 && Math.hypot(t.x-e.x,t.y-e.y)<=160);
+    this.spellEffects.add(e.x,e.y,school,this.elapsed,true);
+    switch(school) {
+      case 'sword':
+        for (let i=-1;i<=1;i++) this.projectiles.push({
+          x:this.px,y:this.py,vx:Math.cos(this.aimAngle+i)*520,vy:Math.sin(this.aimAngle+i)*520,
+          radius:8,damage:this.stats.atk,fromPlayer:true,color:'#80f8dd',life:1.4,
+          pierce:1,hitIds:new Set(),school,homing:true,isSword:true,
+        });
+        break;
+      case 'blade':
+        this.applyStatus(e,'bleed');
+        this.hp=Math.min(this.stats.maxHp,this.hp+Math.ceil(this.stats.maxHp*0.06));
+        break;
+      case 'spear':
+        for(let i=0;i<3;i++)this.applyStatus(e,'armor_break');
+        this.recordHit(e,Math.round(this.stats.atk*1.2));
+        if(e.hp<=0)this.onEnemyKilled(e);
+        break;
+      case 'fist':
+        this.addShield(this.stats.maxHp*0.15);
+        this.applyStatus(e,'internal');
+        break;
+      case 'palm':
+        for(const t of near){
+          this.applyStatus(t,'chill');
+          if (!t.tpl.isBoss) {
+            const a=Math.atan2(t.y-this.py,t.x-this.px);
+            t.x=Math.max(40,Math.min(ARENA_W-40,t.x+75*Math.cos(a)));
+            t.y=Math.max(40,Math.min(ARENA_H-40,t.y+75*Math.sin(a)));
+          }
+        }
+        break;
+      case 'finger':
+        this.applyStatus(e,'armor_break');
+        this.cdSpecial=Math.max(0,this.cdSpecial-1);
+        break;
+      case 'fire':
+        for(const t of near) for(let i=0;i<3;i++)this.applyStatus(t,'burn');
+        break;
+      case 'water':
+        for(const t of near)this.applyStatus(t,'chill');
+        this.mp=Math.min(this.stats.maxMp,this.mp+Math.ceil(this.stats.maxMp*0.15));
+        break;
+      case 'thunder':
+        for(const t of near.slice(0,3)) {
+          this.spawnLightningLine(t.x,t.y-130,t.x,t.y,'#cfafff',3);
+          this.recordHit(t,Math.round(this.stats.atk*1.5));
+          if(t.hp<=0)this.onEnemyKilled(t);
+        }
+        break;
+      case 'wind':
+        this.cdMotion=Math.max(0,this.cdMotion-1);
+        this.ultCharge=Math.min(this.ultNeed,this.ultCharge+2);
+        break;
+      case 'wood':
+        for(const x of [-40,40])this.spawnMinion(this.px+x,this.py,this.stats.atk,6,'wood');
+        break;
+      case 'earth':
+        this.addShield(this.stats.maxHp*0.2);
+        this.spawnMinion(this.px,this.py,this.stats.atk,6,'earth');
+    }
+  }
+
   private damageEnemy(
     e: EnemyEntity,
     rawDmg: number,
@@ -1747,6 +1851,37 @@ export class CombatEngine {
       return false;
     }
 
+    const path = this.stats.activeSets[`path_${school}_1`] || 0;
+    const swift = this.stats.activeSets[`path_${school}_2`] || 0;
+    if (this.stats.legendaryEffects.includes('leg_reap') && e.hp<e.maxHp*0.3) rawDmg*=1.5;
+    if (this.stats.legendaryEffects.includes('chaos_echo') && this.elapsed%8 < 2) rawDmg *= 1.6;
+    if (path >= 2) rawDmg *= 1.3;
+    if (swift >= 2) rawDmg *= 1.3;
+    if (swift >= 6 && this.elapsed-this.lastStep < 4) { rawDmg *= 2; critBonus += 20; }
+    const stepProc = swift>=6 && this.elapsed-this.lastStep<4 && !this.stepProcs.has(school);
+    if (stepProc || (path>=4 && this.elapsed >= (this.nextProc[school]??0))) {
+      if(stepProc) this.stepProcs.add(school);
+      this.nextProc[school] = this.elapsed+2;
+      this.schoolProc(e,school);
+      if (e.hp<=0) return false;
+    }
+    if (path >= 6) {
+      const hits = (this.pathHits[school] ?? 0)+1;
+      this.pathHits[school] = hits;
+      if (hits % 8 === 0) {
+        this.spawnShockwave(e.x,e.y,155,'#ffdb72');
+        rawDmg += this.stats.atk*3;
+        for (const target of [...this.enemies]) {
+          if (target === e || target.hp<=0 || Math.hypot(target.x-e.x,target.y-e.y)>155) continue;
+          this.recordHit(target,this.stats.atk*3);
+          if (target.hp<=0) this.onEnemyKilled(target);
+        }
+        if (e.hp<=0) return false;
+      }
+    }
+    if (this.gems.kill) rawDmg *= 1 + this.gems.kill * Math.min(30,this.massacreCombo)/3000;
+    if (this.gems.ice && (e.chillTimer>0 || e.armorBreakStacks>0)) rawDmg *= 1+this.gems.ice/100;
+    if (this.gems.lone && this.enemies.length<=3) rawDmg *= 1+this.gems.lone/100;
     const forceCrit =
       this.killingIntentTimer > 0 ||
       (this.domainActiveTimer > 0 && this.save.equippedDomain === 'domain_thunder');
@@ -1772,7 +1907,7 @@ export class CombatEngine {
       1,
       Math.round(rawDmg * dmgMult * critMult * (0.93 + Math.random() * 0.14))
     );
-    e.hp -= dmg;
+    this.recordHit(e, dmg);
     this.spellEffects.add(e.x, e.y, school, this.elapsed);
     e.hitFlash = 0.1;
     AudioEngine.playHit(isCrit);
@@ -1807,7 +1942,7 @@ export class CombatEngine {
       // 【玄冥冰魄套】4件：对减速目标暴击触发冰魄碎裂（15% 当前生命真伤）
       if ((this.stats.activeSets.set_frost || 0) >= 4 && e.chillTimer > 0 && e.hp > 0) {
         const shatter = Math.max(10, Math.round(Math.min(e.hp * 0.15, this.stats.atk * 5.5)));
-        e.hp -= shatter;
+        this.recordHit(e, shatter);
         this.spawnBurst(e.x, e.y, '#7bd5ff', 10);
         this.spawnText(e.x, e.y - e.radius - 26, `冰碎 ${shatter}`, '#5bc0f8', 14);
       }
@@ -1820,7 +1955,7 @@ export class CombatEngine {
           if (!target || target.hp <= 0) continue;
           this.spawnLightningLine(target.x + 25, target.y - 160, target.x, target.y, '#2de37e', 2.8);
           const rainDmg = Math.round(this.stats.atk * 1.8);
-          target.hp -= rainDmg;
+          this.recordHit(target, rainDmg);
           target.hitFlash = 0.1;
           this.spawnText(target.x, target.y - 20, `剑雨 ${rainDmg}`, '#2de37e', 13);
           if (target.hp <= 0 && target.id !== e.id) {
@@ -1839,7 +1974,7 @@ export class CombatEngine {
       if (this.hasDestiny('destiny_thunder_god') && Math.random() < 0.2) {
         this.spawnLightningLine(e.x, e.y - 200, e.x, e.y, '#c7b8ff', 3);
         const zDmg = Math.round(this.stats.atk * 1.35);
-        e.hp -= zDmg;
+        this.recordHit(e, zDmg);
         this.spawnText(e.x, e.y - e.radius - 20, `神雷 ${zDmg}`, '#6b4ce6', 13);
       }
     }
@@ -1854,7 +1989,7 @@ export class CombatEngine {
         if (Math.hypot(other.x - e.x, other.y - e.y) <= 170) {
           this.spawnLightningLine(e.x, e.y, other.x, other.y, '#b894ff', 2.4);
           const zDmg = Math.round(this.stats.atk * 0.85);
-          other.hp -= zDmg;
+          this.recordHit(other, zDmg);
           other.hitFlash = 0.08;
           if (other.hp <= 0) this.onEnemyKilled(other);
           hops++;
@@ -1882,7 +2017,8 @@ export class CombatEngine {
       const splash = Math.round(this.stats.atk * 0.95);
       for (const other of [...this.enemies]) {
         if (Math.hypot(other.x - e.x, other.y - e.y) <= 75) {
-          other.hp -= splash;
+          this.recordHit(other, splash);
+          if (other !== e && other.hp <= 0) this.onEnemyKilled(other);
           other.hitFlash = 0.08;
         }
       }
@@ -1978,7 +2114,11 @@ export class CombatEngine {
             ? 'set'
             : 'orange'
           : undefined;
-      const item = rollEquipmentDrop(realmLv, totalMf, guaranteed);
+      const item = rollEquipmentDrop(realmLv, totalMf, guaranteed, this.save.focusSet);
+      if (lootRule(this.save,item) !== 'keep') {
+        this.collectedGear.push(item);
+        continue;
+      }
       const qMeta = EQUIP_QUALITY_META[item.quality];
       const beamHeight =
         item.quality === 'primal'
@@ -2041,6 +2181,9 @@ export class CombatEngine {
     this.spawnBurst(e.x, e.y, e.tpl.accentColor, e.tpl.isBoss ? 36 : e.eliteTier !== 'normal' ? 24 : 14);
     this.expEarned += Math.round(e.tpl.expReward * diffCfg.expMult);
 
+    this.kills++;
+    if (this.stats.legendaryEffects.includes('leg_spring')) this.mp=Math.min(this.stats.maxMp,this.mp+this.stats.maxMp*0.05);
+    if (!this.config.rift && (e.tpl.isBoss || (e.eliteTier !== 'normal' && Math.random()<0.15))) this.seals++;
     // 连杀计数（Massacre Bonus）
     this.massacreCombo++;
     this.massacreTimer = 4.2;
@@ -2065,7 +2208,7 @@ export class CombatEngine {
       this.spawnBurst(e.x, e.y, '#ff8a2b', 16);
       for (const other of [...this.enemies]) {
         if (other.id !== e.id && other.hp > 0 && Math.hypot(other.x - e.x, other.y - e.y) <= 120) {
-          other.hp -= boomDmg;
+          this.recordHit(other, boomDmg);
           other.hitFlash = 0.09;
           this.spawnText(other.x, other.y - 16, `尸爆 ${boomDmg}`, '#ff5722', 13);
           if (other.hp <= 0) this.onEnemyKilled(other);
@@ -2191,7 +2334,7 @@ export class CombatEngine {
       for (const e of [...this.enemies]) {
         if (Math.hypot(e.x - this.px, e.y - this.py) <= 135) {
           this.spawnLightningLine(this.px, this.py, e.x, e.y, '#a78bfa', 2);
-          e.hp -= refl;
+          this.recordHit(e, refl);
           if (e.hp <= 0) this.onEnemyKilled(e);
         }
       }
@@ -2206,6 +2349,13 @@ export class CombatEngine {
         this.spawnText(this.px, this.py - 28, `盾挡 ${absorbed}`, '#c9922b', 13);
         return;
       }
+    }
+    if (dmg >= this.hp && this.gems.life && !this.revived) {
+      this.revived = true;
+      this.hp = Math.ceil(this.stats.maxHp*this.gems.life/100);
+      this.invulnTimer = 2;
+      this.spawnText(this.px,this.py-48,'不灭金丹','#ffdb72',18);
+      return;
     }
     this.hp = Math.max(0, this.hp - dmg);
     this.invulnTimer = 0.42;
@@ -2228,7 +2378,22 @@ export class CombatEngine {
 
   private spawnWave(): void {
     const diff = this.getActiveDifficulty();
-    const diffCfg = DIFFICULTY_TIERS[diff] || DIFFICULTY_TIERS[0];
+    const diffCfg = {...DIFFICULTY_TIERS[diff] || DIFFICULTY_TIERS[0]};
+    const rift = this.config.rift;
+    if (rift) {
+      if (this.currentWave === 1) {
+        const offset = Math.random()*Math.PI*2;
+        this.riftZones = Array.from({length:6},(_,i)=>{
+          const angle = offset+i*Math.PI/3;
+          return {x:ARENA_W/2+Math.cos(angle)*(210+Math.random()*250),
+            y:ARENA_H/2+Math.sin(angle)*(180+Math.random()*170),spring:i%3===0};
+        });
+      }
+      diffCfg.hpMult *= Math.pow(1.12,rift.floor-1);
+      diffCfg.atkMult *= Math.pow(1.055,rift.floor-1);
+      if (rift.theme === 3) diffCfg.mobCountMult *= 1.65;
+      if (rift.theme === 5) diffCfg.elitePacks += 2;
+    }
     const cx = ARENA_W / 2;
     const cy = ARENA_H / 2;
 
@@ -2416,6 +2581,11 @@ export class CombatEngine {
         hp: Math.round(baseBoss.hp * diffCfg.hpMult * stageBoost),
         atk: Math.round(baseBoss.atk * diffCfg.atkMult * stageBoost),
       };
+      if (rift?.hidden) {
+        const secret = frontierBoss(((this.config.frontier ?? 0)+1)%FRONTIERS.length,this.config.realmLevel);
+        this.enemies.push(this.createEnemyEntity({...secret, name:'隐世·'+secret.name,
+          hp: Math.round(scaledBoss.hp*0.7), atk:scaledBoss.atk},cx+220,cy-120));
+      }
       // Keep the regional boss below the HUD and leave a clear arrival point.
       const bossEnt = this.createEnemyEntity(scaledBoss, cx, localPool ? cy - 32 : cy - 180);
       if (diff >= 2) this.promoteToElite(bossEnt, 'gold', Math.min(2, diffCfg.eliteAffixCount));
@@ -2476,6 +2646,7 @@ export class CombatEngine {
       this.promoteToElite(ent, isGold ? 'gold' : 'blue', diffCfg.eliteAffixCount + (isGold ? 1 : 0));
       this.enemies.push(ent);
     }
+    this.waveSize = this.enemies.length;
   }
 
   private promoteToElite(e: EnemyEntity, tier: 'blue' | 'gold', affixCount: number): void {
@@ -2552,11 +2723,13 @@ export class CombatEngine {
       droppedSkill = rollRandomSkill(this.config.realmLevel, this.stats.luck);
     }
     const result: CombatResult = {
+      damage: this.damage, duration: Math.max(0.1,this.elapsed), peak: this.peak,
+      kills: this.kills, seals: victory ? this.seals : 0,
       victory,
       hpRatio: Math.max(0.1, this.hp / this.stats.maxHp),
       mpRatio: Math.max(0.1, this.mp / this.stats.maxMp),
       expGained: victory ? this.expEarned : Math.round(this.expEarned * 0.25),
-      goldGained: victory ? this.goldEarned : Math.round(this.goldEarned * 0.25),
+      goldGained: victory ? this.goldEarned * (this.config.rift?.theme===4 ? 2 : 1) : Math.round(this.goldEarned * 0.25),
       droppedMaterials: victory ? this.droppedMaterials : [],
       droppedSkill,
       droppedGear: victory ? this.collectedGear : [],
@@ -2845,6 +3018,31 @@ export class CombatEngine {
   private update(dt: number): void {
     if (this.paused || this.finished) return;
 
+    const rift = this.config.rift;
+    if (rift?.limit && this.elapsed >= rift.limit) { this.finishCombat(false); return; }
+    if (rift && !this.nextStagePortal && (this.zoneTick-=dt)<=0) {
+      this.zoneTick=1;
+      for (const zone of this.riftZones) {
+        if (Math.hypot(zone.x-this.px,zone.y-this.py)>66) continue;
+        if (zone.spring) {
+          this.mp=Math.min(this.stats.maxMp,this.mp+Math.ceil(this.stats.maxMp*0.08));
+          this.spawnText(this.px,this.py-45,'聚灵','#74ffe3',14);
+        } else {
+          this.damagePlayer(Math.max(this.stats.maxHp*0.06,this.stats.def+8));
+          if (this.finished) return;
+        }
+      }
+    }
+    if (rift && !this.nextStagePortal && [0,1,5].includes(rift.theme) && (this.hazard -= dt)<=0) {
+      this.hazard = rift.theme===1 ? 1.6 : 3;
+      const x=this.px, y=this.py, radius=rift.theme===1 ? 85 : 115;
+      const attack = this.enemies[0]?.tpl.atk ?? 0;
+      this.telegraphs.push({kind:'circle',x,y,radius,duration:1.1,elapsed:0,onTrigger:()=>{
+        this.spawnShockwave(x,y,radius,'#ff985a');
+        if (rift.theme!==1) this.spawnLightningLine(x,y-210,x,y,'#fff6cf',4);
+        if (attack && Math.hypot(this.px-x,this.py-y)<radius) this.damagePlayer(attack*1.4);
+      }});
+    }
     this.cdAttack = Math.max(0, this.cdAttack - dt);
     this.cdSpecial = Math.max(0, this.cdSpecial - dt);
     this.cdMotion = Math.max(0, this.cdMotion - dt);
@@ -2946,6 +3144,7 @@ export class CombatEngine {
       let spd = this.stats.moveSpeed;
       if (this.goldenFrenzyTimer > 0) spd *= 1.3;
       else if (this.massacreCombo >= 15) spd *= 1.15;
+      if (this.config.rift?.theme===2 && this.elapsed%8 < 3) spd *= 0.65;
       this.px = Math.max(30, Math.min(ARENA_W - 30, this.px + nx * spd * dt));
       this.py = Math.max(30, Math.min(ARENA_H - 30, this.py + ny * spd * dt));
     }
@@ -2959,6 +3158,7 @@ export class CombatEngine {
       const atkSkill = this.save.equipped.attack;
       if (atkSkill) {
         this.cdAttack = this.calcCooldown(atkSkill);
+        if (this.stats.legendaryEffects.includes('leg_haste') && this.elapsed-this.lastStep<4) this.cdAttack*=0.7;
         this.castAttack(atkSkill);
       }
     }
@@ -3282,7 +3482,7 @@ export class CombatEngine {
         if (e.burnTick >= 0.7) {
           e.burnTick = 0;
           const bDmg = Math.max(3, Math.round(this.stats.atk * 0.22 * e.burnStacks));
-          e.hp -= bDmg;
+          this.recordHit(e, bDmg);
           this.ultCharge = Math.min(this.ultNeed, this.ultCharge + 0.5);
           this.spawnText(e.x, e.y - e.radius, `灼 ${bDmg}`, '#d94e28', 11);
           if (e.hp <= 0) {
@@ -3298,7 +3498,7 @@ export class CombatEngine {
         if (e.poisonTick >= 0.65) {
           e.poisonTick = 0;
           const pDmg = Math.max(3, Math.round(this.stats.atk * 0.2 * e.poisonStacks));
-          e.hp -= pDmg;
+          this.recordHit(e, pDmg);
           this.spawnText(e.x, e.y - e.radius, `毒 ${pDmg}`, '#2d8659', 11);
           if (e.hp <= 0) {
             this.onEnemyKilled(e);
@@ -3781,10 +3981,30 @@ export class CombatEngine {
     const abyss = Boolean(this.config.tribulation || this.config.towerFloor) ||
       (this.config.realmLevel >= 7 && !this.config.duelNpc && !this.config.sectWar);
     const outdoors = this.totalStages > 1 && this.stageIndex < this.totalStages;
-    paintArena(ctx, abyss ? 'abyss' : outdoors ? 'woods' : 'court', ARENA_W, ARENA_H, theme.floor);
+    paintArena(ctx, this.config.rift ? realms[this.config.rift.theme][2] : abyss ? 'abyss' : outdoors ? 'woods' : 'court', ARENA_W, ARENA_H, theme.floor);
     ctx.strokeStyle = theme.border;
     ctx.lineWidth = 6;
     ctx.strokeRect(10, 10, ARENA_W - 20, ARENA_H - 20);
+
+    if (this.riftZones.length) {
+      ctx.save();
+      ctx.textAlign='center';
+      ctx.font='bold 15px serif';
+      for (const zone of this.riftZones) {
+        ctx.fillStyle=zone.spring?'#11cbae33':'#fd52263d';
+        ctx.strokeStyle=zone.spring?'#7affe1':'#ff8964';
+        ctx.lineWidth=2;
+        ctx.beginPath();
+        ctx.arc(zone.x,zone.y,66,0,Math.PI*2);
+        ctx.fill();ctx.stroke();
+        ctx.fillStyle=ctx.strokeStyle;
+        ctx.fillText(zone.spring?'聚灵':'蚀骨',zone.x,zone.y+4);
+        ctx.beginPath();
+        ctx.arc(zone.x,zone.y,42+6*Math.sin(this.elapsed*3),0,Math.PI*2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     // 各洲专属环境粒子（竹叶/火星/紫电/仙尘）
     for (const ap of this.ambientParticles) {
@@ -4477,6 +4697,14 @@ export class CombatEngine {
     }
   }
 
+  private riftLabel(rift: Rift) {
+    const fraction = this.enemies.length ? Math.max(0, 1 - this.enemies.length / Math.max(1, this.waveSize)) : 0;
+    const pct = Math.floor(50 * (this.currentWave - 1 + fraction));
+    const stage = this.stageIndex === 2 ? '守护者' : '肃清 ' + (this.nextStagePortal ? 100 : pct) + '%';
+    const timer = rift.limit ? ' · ' + Math.max(0, Math.ceil(rift.limit - this.elapsed)) + '秒' : '';
+    return this.config.title + ' · ' + stage + timer;
+  }
+
   private pushHud(): void {
     const boss = this.enemies.find((e) => e.tpl.isBoss);
     const mastery = this.hasDestiny('destiny_mastery');
@@ -4509,8 +4737,9 @@ export class CombatEngine {
       bossTitle: boss?.tpl.title,
       bossHp: boss ? Math.max(0, Math.round(boss.hp)) : undefined,
       bossMaxHp: boss?.maxHp,
-      waveText:
-        this.totalStages > 1
+      waveText: this.config.rift
+        ? this.riftLabel(this.config.rift)
+        : this.totalStages > 1
           ? `${this.config.title} · ${DIFFICULTY_TIERS[this.getActiveDifficulty()]?.name || '凡尘'} · 第 ${this.stageIndex}/${this.totalStages} 关${
               this.stageIndex === this.totalStages ? ' (终极Boss)' : ` · 波 ${this.currentWave}/${this.totalWaves}`
             }`

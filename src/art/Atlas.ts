@@ -38,11 +38,15 @@ export const beastArt = (id: string, size = 56) =>
 export const sectArt = (id: string) => tile('sects', sects.indexOf(id), 0);
 export const skillArt = (school: ElementSchool, size = 40) => tile('items', schools[school] ?? 34, size);
 
-const slots: Record<EquipSlot, number> = { weapon: 12, armor: 13, boots: 14, helm: 15, amulet: 16, ring: 17 };
+const slots: Record<EquipSlot, number> = { weapon: 12, armor: 13, boots: 14, helm: 15, amulet: 16, ring: 17, offhand: 12, shoulder: 13, wrist: 16, belt: 16, legs: 14, ring2: 17 };
 const gems: Record<GemColor, number> = { ruby: 18, sapphire: 19, emerald: 20, amethyst: 21, diamond: 22 };
-const sets: Record<EquipSetId, number> = {
+const sets: Record<string, number> = {
   set_sword: 24, set_fire: 25, set_blood: 26, set_summon: 27, set_frost: 28, set_treasure: 29,
 };
+for (const [index, school] of ['sword','fire','blade','wood','water','earth','wind','thunder','spear','fist','palm','finger'].entries()) {
+  sets['path_'+school+'_1'] = 24 + index % 6;
+  sets['path_'+school+'_2'] = 24 + (index+3) % 6;
+}
 export const gearArt = (slot: EquipSlot, size = 36) => tile('items', slots[slot], size);
 export const gemArt = (color: GemColor, size = 22) => tile('items', gems[color], size);
 export const setArt = (id: EquipSetId, size = 52) => tile('items', sets[id], size);
