@@ -1,10 +1,16 @@
+import { downloadArt, matchesArt } from './Transfer';
+import { transferStatus } from './DownloadStatus';
+declare const __ART_SIZES__: Record<string, number>;
 declare const __ART_HASHES__: Record<string, string>;
 
 // Keep this namespace separate from the versioned app shell in public/sw.js.
 const CACHE = 'bahuang-art-v1';
 const open = async () => {
-  try { return import.meta.env.PROD ? await caches.open(CACHE) : null; }
-  catch { return null; }
+  try {
+    return import.meta.env.PROD ? await caches.open(CACHE) : null;
+  } catch {
+    return null;
+  }
 };
 
 export async function artwork(url: URL, path: string, retry: boolean, signal: AbortSignal, checking = false) {
@@ -17,17 +23,25 @@ export async function artwork(url: URL, path: string, retry: boolean, signal: Ab
       const cached = await cache.match(key).catch(() => undefined);
       if (cached) {
         const blob = await cached.blob();
-        const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-        if ('sha256-' + btoa(String.fromCharCode(...new Uint8Array(hash))) === integrity) return { blob, repaired: false };
+        if (integrity && (await matchesArt(blob, integrity))) return { blob, repaired: false };
         await cache.delete(key).catch(() => {});
         retry = true;
       }
     }
     if (checking && !navigator.onLine) throw new Error('离线缺图');
     if (retry || checking) url.searchParams.set('art-retry', String(Date.now()));
-    const response = await fetch(url, { integrity, signal, cache: retry || checking ? 'no-store' : 'default' });
-    if (!response.ok) throw new Error(path);
-    const blob = await response.blob();
+    let blob: Blob;
+    try {
+      blob = await downloadArt(
+        url.href,
+        { signal, cache: retry || checking ? 'no-store' : 'default' },
+        integrity,
+        __ART_SIZES__[path],
+        (state) => transferStatus(path, state),
+      );
+    } finally {
+      transferStatus(path, null);
+    }
     if (cache && integrity) {
       // Cache failure (private browsing, quota) must not block rendering.
       const saved = cache.put(key, new Response(blob));
@@ -45,7 +59,8 @@ export async function artUsage(urls: string[]) {
   const cache = await open();
   if (!cache) return null;
   try {
-    let count = 0, bytes = 0;
+    let count = 0,
+      bytes = 0;
     for (const url of new Set(urls)) {
       const entry = await cache.match(new URL(url, document.baseURI));
       if (!entry) continue;
@@ -53,5 +68,7 @@ export async function artUsage(urls: string[]) {
       count++;
     }
     return { count, bytes };
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }

@@ -19,6 +19,7 @@ function fetchAsset(request, cache) {
   return fetch(request, { cache, integrity: ART_INTEGRITY[key] || '' });
 }
 
+const ART_SIZES = /*__ART_SIZES__*/ {};
 const ART_CACHE = 'bahuang-art-v1';
 
 // During upgrades, reuse existing content-hashed URLs, including legacy shell entries.
@@ -29,15 +30,22 @@ async function prepareArt(url) {
     if (await store.match(key)) return;
     const legacy = await caches.match(key);
     if (legacy) {
-      const bytes = await legacy.clone().arrayBuffer();
-      const hash = await crypto.subtle.digest('SHA-256', bytes);
-      if ('sha256-' + btoa(String.fromCharCode(...new Uint8Array(hash))) === ART_INTEGRITY[url]) {
+      if (await ArtTransfer.matchesArt(await legacy.clone().blob(), ART_INTEGRITY[url])) {
         return store.put(key, legacy);
       }
     }
-    const response = await fetchAsset(url, 'default');
-    if (!response.ok) throw new Error('无法缓存图集 ' + url);
-    await store.put(key, response);
+    const clients = await self.clients.matchAll({includeUncontrolled:true, type:'window'});
+    const notify = state => {
+      for (const client of clients) {
+        if (client.url.startsWith(self.registration.scope)) client.postMessage({type:'ART_TRANSFER',path:url,state});
+      }
+    };
+    try {
+      const blob = await ArtTransfer.downloadArt(key, {cache:'default'}, ART_INTEGRITY[url], ART_SIZES[url], notify);
+      await store.put(key,new Response(blob));
+    } finally {
+      notify(null);
+    }
   };
   return navigator.locks ? navigator.locks.request(key, save) : save();
 }

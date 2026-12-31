@@ -84,7 +84,7 @@
         border: 1px solid rgba(212, 163, 59, 0.35);
       }
       .boot-fill {
-        width: 8%;
+        width: 0%;
         height: 100%;
         border-radius: 999px;
         background: linear-gradient(90deg, #b83b2a 0%, #d4a33b 55%, #4cd6a8 100%);
@@ -103,6 +103,18 @@
         color: #ffd966;
         font-variant-numeric: tabular-nums;
       }
+      [data-transfers] { font-size: 12px; font-variant-numeric: tabular-nums; }
+      [data-transfers] label { display: grid; grid-template-columns: 1fr auto; gap: 3px 6px; margin-top: 8px; text-align: left; }
+      [data-transfers] progress { grid-column: 1 / -1; width: 100%; height: 5px; border: 0; border-radius: 8px; overflow: hidden; accent-color: #39b38d; }
+      [data-transfers] progress::-webkit-progress-bar { background: #7d908b40; }
+      [data-transfers] progress::-webkit-progress-value { background: linear-gradient(90deg,#29977d,#70dfbd); }
+      #boot-loader [data-transfers] { color: #a7e2ce; }
+      #boot-loader [data-transfers] span + span { color: #f5dfb4; }
+      .boot-card { max-height: 96vh; overflow-y: auto; box-sizing: border-box; }
+      @media (max-height: 350px) {
+        #boot-loader:has(#boot-actions:not([hidden])) .boot-sub { display: none; }
+        #boot-loader [data-transfers] label { margin-top: 4px; gap: 2px; }
+      }
       #boot-actions { margin-top: 12px; font-size: 13px; }
       #boot-actions button { padding: 6px 14px; margin: 6px 4px 0; border-radius: 4px;
         color: #ffe6a2; background: transparent; border: 1px solid #c6a368; font: inherit; }
@@ -119,8 +131,9 @@
         <div class="boot-track"><div class="boot-fill" id="boot-bar"></div></div>
         <div class="boot-meta">
           <span id="boot-detail">正在引动天地灵气…</span>
-          <span id="boot-pct">8%</span>
+          <span id="boot-pct">0%</span>
         </div>
+        <div data-transfers hidden aria-live="off"></div>
         <div id="boot-actions" hidden>
           <div id="boot-hint"></div>
           <button type="button" id="boot-retry">重新加载缺图</button>

@@ -1053,6 +1053,7 @@ export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onI
           <span>持久化存储 · <span data-persist-status>正在查询…</span></span>
           <button class="ink-btn" data-persist disabled>申请持久化</button>
         </div>
+        <div data-transfers hidden></div>
         <div data-art-report role="status"></div>
       </div>
       <h4 style="margin:0 0 6px;">近期修行纪事</h4>

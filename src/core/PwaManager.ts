@@ -178,6 +178,8 @@ class PwaManagerImpl {
         this.hasUpdate = true;
         this.showUpdateBanner();
         this.emit();
+      } else if (this.registration.installing) {
+        showToast('正在下载新版本…');
       } else {
         showToast('当前已是最新版本！');
       }

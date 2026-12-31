@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { bootProgress, renderTransfers } from './DownloadStatus';
 import { artwork, artUsage } from './ArtCache';
 // 自动收集 src/art 下所有 WebP 美术图集，在进入标题界面前展示真实加载进度
 const ART_GLOB = import.meta.glob('./**/*.webp', {
@@ -87,6 +88,7 @@ async function checkArt() {
 }
 
 export function initArtStatus(body: HTMLElement) {
+  renderTransfers();
   void refreshArtStatus();
   const state = body.querySelector<HTMLElement>('[data-persist-status]')!;
   const button = body.querySelector<HTMLButtonElement>('[data-persist]')!;
@@ -133,6 +135,7 @@ async function loadImage(asset: Asset, retry: boolean, checkingCache = false) {
     // A failed cache repair must not invalidate a working on-screen image.
     return undefined;
   } finally {
+    if (!checkingCache) bootProgress(path,asset.ready?undefined:0);
     if (!asset.ready && src) URL.revokeObjectURL(src);
     clearTimeout(timer);
     if (!checkingCache && document.querySelector('[data-art-cache]')) {
@@ -155,9 +158,10 @@ export async function preloadGameAssets(onReadyToRender: () => void) {
   function progress(message?: string) {
     const loaded = total - missing().length;
     const ratio = total ? loaded / total : 1;
-    const percent = Math.round(8 + ratio * 92);
-    document.getElementById('boot-bar')!.style.width = percent + '%';
-    document.getElementById('boot-pct')!.textContent = percent + '%';
+    if (loaded === total) {
+      document.getElementById('boot-bar')!.style.width = '100%';
+      document.getElementById('boot-pct')!.textContent = '100%';
+    }
     const tip = STAGE_TIPS[Math.min(STAGE_TIPS.length - 1, Math.floor(ratio * STAGE_TIPS.length))];
     detail.textContent = `${message || tip} (${loaded}/${total})`;
   }
