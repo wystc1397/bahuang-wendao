@@ -28,6 +28,8 @@ import {
 export interface CombatConfig {
   realmLevel: number;
   bossId?: string;
+  finalBossId?: string;
+  totalStages?: number;
   waveCount?: number;
   title: string;
   duelNpc?: {
@@ -97,6 +99,8 @@ export interface CombatHudSnapshot {
   bossHp?: number;
   bossMaxHp?: number;
   waveText: string;
+  portalReady: boolean;
+  portalLabel?: string;
 }
 
 interface Projectile {
@@ -286,8 +290,8 @@ interface AmbientParticle {
   alpha: number;
 }
 
-const ARENA_W = 1120;
-const ARENA_H = 700;
+const ARENA_W = 2400;
+const ARENA_H = 1560;
 
 export class CombatEngine {
   private canvas: HTMLCanvasElement;
@@ -299,7 +303,7 @@ export class CombatEngine {
   private onFinish: (result: CombatResult) => void;
 
   private px = ARENA_W / 2;
-  private py = ARENA_H / 2 + 120;
+  private py = ARENA_H / 2 + 160;
   private aimAngle = -Math.PI / 2;
   private hp: number;
   private shield = 0;
@@ -375,6 +379,9 @@ export class CombatEngine {
   private nextEnemyId = 1;
   private currentWave = 1;
   private totalWaves: number;
+  private stageIndex = 1;
+  private totalStages = 1;
+  private nextStagePortal: { x: number; y: number; radius: number } | null = null;
   private expEarned = 0;
   private goldEarned = 0;
   private droppedMaterials: { id: string; count: number }[] = [];
@@ -420,8 +427,17 @@ export class CombatEngine {
     this.hpPills = getMaterialCount(save, 'pill_hp_1');
     this.mpPills = getMaterialCount(save, 'pill_mp_1');
     this.activeSlotIdx = save.activeArtifactSlot || 0;
+    this.totalStages =
+      config.duelNpc || config.sectWar || config.towerFloor || config.tribulation
+        ? 1
+        : Math.max(1, config.totalStages || 1);
+    this.stageIndex = 1;
     this.totalWaves =
-      config.bossId || config.duelNpc || config.sectWar || config.towerFloor || config.tribulation
+      config.duelNpc || config.sectWar || config.towerFloor || config.tribulation
+        ? 1
+        : this.totalStages > 1
+        ? 2
+        : config.bossId
         ? 1
         : config.waveCount || 2;
 
@@ -461,7 +477,7 @@ export class CombatEngine {
   }
 
   private initAmbientParticles(): void {
-    this.ambientParticles = Array.from({ length: 34 }, () => ({
+    this.ambientParticles = Array.from({ length: 76 }, () => ({
       x: Math.random() * ARENA_W,
       y: Math.random() * ARENA_H,
       vx: (Math.random() - 0.5) * 26,
@@ -469,6 +485,31 @@ export class CombatEngine {
       size: 2 + Math.random() * 3.5,
       alpha: 0.25 + Math.random() * 0.45,
     }));
+  }
+
+  public enterNextStage(): void {
+    if (!this.nextStagePortal || this.finished) return;
+    this.nextStagePortal = null;
+    this.stageIndex++;
+    this.currentWave = 1;
+    const isFinalBossStage = this.stageIndex === this.totalStages;
+    this.totalWaves = isFinalBossStage ? 1 : 2;
+    this.projectiles = [];
+    this.telegraphs = [];
+    this.px = ARENA_W / 2;
+    this.py = ARENA_H / 2 + 180;
+    this.spawnShockwave(this.px, this.py, 220, '#2de37e', 0.45);
+    AudioEngine.playBreakthrough();
+    this.ultBanner = {
+      text: isFinalBossStage
+        ? `第 ${this.stageIndex}/${this.totalStages} 关 · 终极妖王 Boss 降临！`
+        : `第 ${this.stageIndex}/${this.totalStages} 关 · 妖潮深处！`,
+      color: isFinalBossStage ? '#b83b2a' : '#2d6a5b',
+      life: 1.6,
+      maxLife: 1.6,
+    };
+    this.spawnWave();
+    this.pushHud();
   }
 
   private spawnAllies(): void {
@@ -2060,6 +2101,30 @@ export class CombatEngine {
         setTimeout(() => {
           if (!this.destroyed && !this.finished) this.spawnWave();
         }, 650);
+      } else if (this.stageIndex < this.totalStages) {
+        // 本关肃清：自动收集本关地面战利品，略作喘息回血，并开启下一关灵渊传送阵！
+        for (const d of this.groundDrops) {
+          if (d.kind === 'gear' && d.gear) this.collectedGear.push(d.gear);
+          else if (d.kind === 'gem' && d.gem) this.collectedGems.push(d.gem);
+          else if (d.kind === 'gold' && d.goldAmount) this.goldEarned += d.goldAmount;
+        }
+        this.groundDrops = [];
+        this.hp = Math.min(this.stats.maxHp, this.hp + Math.round(this.stats.maxHp * 0.25));
+        this.mp = Math.min(this.stats.maxMp, this.mp + Math.round(this.stats.maxMp * 0.35));
+        const px = Math.max(160, Math.min(ARENA_W - 160, this.px));
+        const py = Math.max(160, Math.min(ARENA_H - 160, this.py - 190));
+        this.nextStagePortal = { x: px, y: py, radius: 46 };
+        const isNextBoss = this.stageIndex + 1 === this.totalStages;
+        AudioEngine.playLootDrop('set');
+        this.ultBanner = {
+          text: isNextBoss
+            ? `第 ${this.stageIndex} 关肃清 · 终极 Boss 传送阵开启！`
+            : `第 ${this.stageIndex} 关肃清 · 踏入传送阵前往第 ${this.stageIndex + 1} 关！`,
+          color: isNextBoss ? '#b83b2a' : '#2d6a5b',
+          life: 2.0,
+          maxLife: 2.0,
+        };
+        this.pushHud();
       } else {
         this.finishCombat(true);
       }
@@ -2129,27 +2194,36 @@ export class CombatEngine {
   }
 
   private spawnWave(): void {
-    // 1. 天劫渡劫战：心魔镜像 Boss + 九重天雷
+    const diff = this.getActiveDifficulty();
+    const diffCfg = DIFFICULTY_TIERS[diff] || DIFFICULTY_TIERS[0];
+    const cx = ARENA_W / 2;
+    const cy = ARENA_H / 2;
+
+    // 1. 天劫渡劫战：心魔镜像 Boss + 九重天雷（接入难度系数，略柔和防卡死）
     if (this.config.tribulation) {
+      const tribHpMult = 1 + (diffCfg.hpMult - 1) * 0.45;
+      const tribAtkMult = 1 + (diffCfg.atkMult - 1) * 0.35;
       const mirrorTpl: MonsterTemplate = {
         id: 'boss_heart_demon',
         name: `${this.save.name}·心魔`,
-        title: `${this.config.tribulation.nextRealmName}天劫心魔`,
+        title: `${this.config.tribulation.nextRealmName}天劫心魔 · ${diffCfg.name}`,
         isBoss: true,
         realmLevel: this.save.realmIndex,
-        hp: Math.round(this.stats.maxHp * 4.8),
-        atk: Math.round(this.stats.atk * 0.88),
-        speed: 130,
+        hp: Math.round(this.stats.maxHp * 4.8 * tribHpMult),
+        atk: Math.round(this.stats.atk * 0.88 * tribAtkMult),
+        speed: 132,
         radius: 28,
         color: '#2b1845',
         accentColor: '#c7b8ff',
         behavior: 'boss_shanhui',
         expReward: 0,
-        goldReward: 0,
+        goldReward: Math.round(180 * diffCfg.goldMult),
       };
-      this.enemies.push(this.createEnemyEntity(mirrorTpl, ARENA_W / 2, 200));
+      const ent = this.createEnemyEntity(mirrorTpl, cx, cy - 170);
+      if (diff >= 2) this.promoteToElite(ent, 'gold', 1);
+      this.enemies.push(ent);
       this.ultBanner = {
-        text: `九重天劫降临 · 斩灭心魔破境！`,
+        text: `九重天劫降临（${diffCfg.name}）· 斩灭心魔破境！`,
         color: '#6b4ce6',
         life: 1.8,
         maxLife: 1.8,
@@ -2157,7 +2231,7 @@ export class CombatEngine {
       return;
     }
 
-    // 2. 宗门大战（敌宗宗主 + 3 长老混战）
+    // 2. 宗门大战（敌宗宗主 + 3 长老混战，全面接入难度与词缀）
     if (this.config.sectWar) {
       const sw = this.config.sectWar;
       sw.enemies.forEach((en, idx) => {
@@ -2165,12 +2239,12 @@ export class CombatEngine {
         const tpl: MonsterTemplate = {
           id: `sect_enemy_${idx}`,
           name: en.name,
-          title: `${sw.targetSectName} · ${en.title}`,
+          title: `${sw.targetSectName} · ${en.title} (${diffCfg.name})`,
           isBoss: en.isMaster,
           realmLevel: en.realmIndex,
-          hp: Math.round(r.baseHp * (en.isMaster ? 4.2 : 2.2)),
-          atk: Math.round(r.baseAtk * (en.isMaster ? 1.0 : 0.72)),
-          speed: 122,
+          hp: Math.round(r.baseHp * (en.isMaster ? 4.2 : 2.2) * diffCfg.hpMult),
+          atk: Math.round(r.baseAtk * (en.isMaster ? 1.0 : 0.72) * diffCfg.atkMult),
+          speed: 124,
           radius: en.isMaster ? 30 : 22,
           color: en.isMaster ? '#5c1414' : '#3a2d2d',
           accentColor: '#ffd35c',
@@ -2178,12 +2252,16 @@ export class CombatEngine {
           expReward: Math.round(r.maxExp[0] * 0.25),
           goldReward: Math.round(220 * Math.pow(1.4, en.realmIndex)),
         };
-        this.enemies.push(this.createEnemyEntity(tpl, ARENA_W / 2 + (idx - 1.5) * 145, 210));
+        const ent = this.createEnemyEntity(tpl, cx + (idx - 1.5) * 165, cy - 170);
+        if (diff >= 1) {
+          this.promoteToElite(ent, en.isMaster ? 'gold' : 'blue', diffCfg.eliteAffixCount);
+        }
+        this.enemies.push(ent);
       });
       return;
     }
 
-    // 3. 无尽镇妖仙塔
+    // 3. 无尽镇妖仙塔（Boss + 精英护卫，全面接入 5 档苦难难度）
     if (this.config.towerFloor) {
       const floor = this.config.towerFloor;
       const allBosses = Object.values(MONSTERS).filter((m) => m.isBoss);
@@ -2191,26 +2269,50 @@ export class CombatEngine {
       const scale = Math.pow(1.22, floor - 1);
       const scaledTpl: MonsterTemplate = {
         ...primary,
-        title: `镇妖仙塔 第 ${floor} 层 · ${primary.name}`,
-        hp: Math.round(900 * scale),
-        atk: Math.round(24 * Math.pow(1.16, floor - 1)),
+        title: `镇妖仙塔 第 ${floor} 层 · ${primary.name} (${diffCfg.name})`,
+        hp: Math.round(900 * scale * diffCfg.hpMult),
+        atk: Math.round(24 * Math.pow(1.16, floor - 1) * diffCfg.atkMult),
         expReward: Math.round(180 * scale),
         goldReward: Math.round(160 * Math.pow(1.18, floor - 1)),
       };
-      this.enemies.push(this.createEnemyEntity(scaledTpl, ARENA_W / 2, 200));
+      this.enemies.push(this.createEnemyEntity(scaledTpl, cx, cy - 180));
       if (floor % 5 === 0) {
         const sub = allBosses[floor % allBosses.length];
-        this.enemies.push(
-          this.createEnemyEntity(
-            { ...sub, isBoss: false, hp: Math.round(520 * scale), atk: Math.round(19 * Math.pow(1.15, floor - 1)) },
-            ARENA_W / 2 + 180,
-            240
-          )
+        const subEnt = this.createEnemyEntity(
+          {
+            ...sub,
+            isBoss: false,
+            hp: Math.round(520 * scale * diffCfg.hpMult),
+            atk: Math.round(19 * Math.pow(1.15, floor - 1) * diffCfg.atkMult),
+          },
+          cx + 210,
+          cy - 130
         );
+        this.promoteToElite(subEnt, 'gold', diffCfg.eliteAffixCount);
+        this.enemies.push(subEnt);
+      }
+      // 镇妖塔护卫妖群（随难度增员，提升刷怪爆装爽感）
+      const minions = getMonstersForRealm(Math.min(9, Math.floor((floor - 1) / 2)));
+      const guardCount = Math.round(4 * diffCfg.mobCountMult);
+      for (let i = 0; i < guardCount; i++) {
+        const mt = minions[i % minions.length];
+        const a = (Math.PI * 2 * i) / guardCount;
+        const ent = this.createEnemyEntity(
+          {
+            ...mt,
+            hp: Math.round(mt.hp * Math.pow(1.15, floor - 1) * diffCfg.hpMult),
+            atk: Math.round(mt.atk * Math.pow(1.1, floor - 1) * diffCfg.atkMult),
+          },
+          cx + Math.cos(a) * 290,
+          cy - 120 + Math.sin(a) * 160
+        );
+        if (i === 0) this.promoteToElite(ent, 'blue', diffCfg.eliteAffixCount);
+        this.enemies.push(ent);
       }
       return;
     }
 
+    // 4. 人物切磋 / 截杀 / 宗门夺位战（全面接入 5 档苦难难度与高难词缀）
     if (this.config.duelNpc) {
       const dn = this.config.duelNpc;
       const realm = REALMS[dn.realmIndex] || REALMS[0];
@@ -2231,12 +2333,12 @@ export class CombatEngine {
       const npcTpl: MonsterTemplate = {
         id: dn.id,
         name: dn.name,
-        title: `${realm.name}期 · ${SCHOOL_LABEL[dn.school]} · ${dn.title}`,
+        title: `${realm.name}期 · ${SCHOOL_LABEL[dn.school]} · ${dn.title} (${diffCfg.name})`,
         isBoss: true,
         realmLevel: dn.realmIndex,
-        hp: Math.round(realm.baseHp * 4.2),
-        atk: Math.round(realm.baseAtk * 1.1),
-        speed: 130 + dn.realmIndex * 5,
+        hp: Math.round(realm.baseHp * 4.2 * diffCfg.hpMult),
+        atk: Math.round(realm.baseAtk * 1.1 * diffCfg.atkMult),
+        speed: 132 + dn.realmIndex * 5,
         radius: 26,
         color: '#1f1d1a',
         accentColor: accentMap[dn.school] || '#b83b2a',
@@ -2244,33 +2346,54 @@ export class CombatEngine {
         expReward: Math.round(realm.maxExp[0] * 0.45),
         goldReward: Math.round(160 * Math.pow(1.65, dn.realmIndex)),
       };
-      this.enemies.push(this.createEnemyEntity(npcTpl, ARENA_W / 2, 220));
+      const ent = this.createEnemyEntity(npcTpl, cx, cy - 160);
+      if (diff >= 1) {
+        this.promoteToElite(ent, diff >= 3 ? 'gold' : 'blue', diffCfg.eliteAffixCount);
+      }
+      this.enemies.push(ent);
       return;
     }
 
-    if (this.config.bossId) {
-      const diffCfg = DIFFICULTY_TIERS[this.getActiveDifficulty()] || DIFFICULTY_TIERS[0];
-      const baseBoss = MONSTERS[this.config.bossId] || MONSTERS.boss_wuluo;
+    // 5. 多关卡终极 Boss 关 或 单关 Boss 战
+    const isFinalBossStage =
+      (this.totalStages > 1 && this.stageIndex === this.totalStages) ||
+      (this.totalStages === 1 && Boolean(this.config.bossId));
+
+    if (isFinalBossStage) {
+      const allBosses = Object.values(MONSTERS).filter((m) => m.isBoss);
+      const fallbackBoss =
+        allBosses.find((b) => b.realmLevel === this.config.realmLevel) ||
+        allBosses[Math.min(allBosses.length - 1, this.config.realmLevel)] ||
+        MONSTERS.boss_wuluo;
+      const baseBoss =
+        (this.config.finalBossId && MONSTERS[this.config.finalBossId]) ||
+        (this.config.bossId && MONSTERS[this.config.bossId]) ||
+        fallbackBoss;
+      const stageBoost = 1 + (this.stageIndex - 1) * 0.16;
       const scaledBoss: MonsterTemplate = {
         ...baseBoss,
-        hp: Math.round(baseBoss.hp * diffCfg.hpMult),
-        atk: Math.round(baseBoss.atk * diffCfg.atkMult),
+        title: `${baseBoss.title || baseBoss.name} · ${diffCfg.name}`,
+        hp: Math.round(baseBoss.hp * diffCfg.hpMult * stageBoost),
+        atk: Math.round(baseBoss.atk * diffCfg.atkMult * stageBoost),
       };
-      this.enemies.push(this.createEnemyEntity(scaledBoss, ARENA_W / 2, 195));
+      const bossEnt = this.createEnemyEntity(scaledBoss, cx, cy - 180);
+      if (diff >= 2) this.promoteToElite(bossEnt, 'gold', Math.min(2, diffCfg.eliteAffixCount));
+      this.enemies.push(bossEnt);
+
       const minions = getMonstersForRealm(baseBoss.realmLevel);
-      const escortCount = Math.round(6 * diffCfg.mobCountMult);
+      const escortCount = Math.round(8 * diffCfg.mobCountMult);
       for (let i = 0; i < escortCount; i++) {
         const mt = minions[i % minions.length];
         const a = (Math.PI * 2 * i) / escortCount;
         const scaledMinion: MonsterTemplate = {
           ...mt,
-          hp: Math.round(mt.hp * diffCfg.hpMult),
-          atk: Math.round(mt.atk * diffCfg.atkMult),
+          hp: Math.round(mt.hp * diffCfg.hpMult * stageBoost),
+          atk: Math.round(mt.atk * diffCfg.atkMult * stageBoost),
         };
         const ent = this.createEnemyEntity(
           scaledMinion,
-          Math.max(60, Math.min(ARENA_W - 60, ARENA_W / 2 + Math.cos(a) * 230)),
-          Math.max(60, Math.min(ARENA_H - 60, 240 + Math.sin(a) * 120))
+          Math.max(80, Math.min(ARENA_W - 80, cx + Math.cos(a) * 320)),
+          Math.max(80, Math.min(ARENA_H - 80, cy - 100 + Math.sin(a) * 200))
         );
         if (i < 2) this.promoteToElite(ent, 'blue', diffCfg.eliteAffixCount);
         this.enemies.push(ent);
@@ -2278,35 +2401,35 @@ export class CombatEngine {
       return;
     }
 
-    // 普通秘境/野外关卡：暗黑式怪海潮水 + 蓝/金精英怪词缀群！
-    const diffCfg = DIFFICULTY_TIERS[this.getActiveDifficulty()] || DIFFICULTY_TIERS[0];
+    // 6. 普通秘境/野外多关卡清怪阶段：宽广地图暗黑怪海 + 蓝/金精英群
+    const stageScale = 1 + (this.stageIndex - 1) * 0.2;
     const pool = getMonstersForRealm(this.config.realmLevel);
-    const trashCount = Math.min(28, Math.round((10 + this.currentWave * 4) * diffCfg.mobCountMult));
+    const trashCount = Math.min(34, Math.round((12 + this.currentWave * 4 + this.stageIndex * 2) * diffCfg.mobCountMult));
     for (let i = 0; i < trashCount; i++) {
       const base = pool[Math.floor(Math.random() * pool.length)];
       const tpl: MonsterTemplate = {
         ...base,
-        hp: Math.round(base.hp * diffCfg.hpMult),
-        atk: Math.round(base.atk * diffCfg.atkMult),
+        hp: Math.round(base.hp * diffCfg.hpMult * stageScale),
+        atk: Math.round(base.atk * diffCfg.atkMult * stageScale),
       };
       const angle = (Math.PI * 2 * i) / trashCount + Math.random() * 0.35;
-      const dist = 210 + Math.random() * 210;
-      const ex = Math.max(55, Math.min(ARENA_W - 55, this.px + Math.cos(angle) * dist));
-      const ey = Math.max(55, Math.min(ARENA_H - 55, this.py + Math.sin(angle) * dist));
+      const dist = 280 + Math.random() * 340;
+      const ex = Math.max(70, Math.min(ARENA_W - 70, this.px + Math.cos(angle) * dist));
+      const ey = Math.max(70, Math.min(ARENA_H - 70, this.py + Math.sin(angle) * dist));
       this.enemies.push(this.createEnemyEntity(tpl, ex, ey));
     }
 
-    // 刷出 1~3 组蓝名精英 + 每波 1 名金名首领
+    // 刷出 1~3 组蓝名精英 + 1 名金名首领
     for (let p = 0; p < diffCfg.elitePacks; p++) {
       const base = pool[Math.floor(Math.random() * pool.length)];
       const tpl: MonsterTemplate = {
         ...base,
-        hp: Math.round(base.hp * diffCfg.hpMult),
-        atk: Math.round(base.atk * diffCfg.atkMult),
+        hp: Math.round(base.hp * diffCfg.hpMult * stageScale),
+        atk: Math.round(base.atk * diffCfg.atkMult * stageScale),
       };
-      const a = Math.random() * Math.PI * 2;
-      const ex = Math.max(80, Math.min(ARENA_W - 80, ARENA_W / 2 + Math.cos(a) * 260));
-      const ey = Math.max(80, Math.min(ARENA_H - 80, 220 + Math.sin(a) * 140));
+      const a = (Math.PI * 2 * p) / Math.max(1, diffCfg.elitePacks) + Math.random() * 0.5;
+      const ex = Math.max(100, Math.min(ARENA_W - 100, this.px + Math.cos(a) * 380));
+      const ey = Math.max(100, Math.min(ARENA_H - 100, this.py + Math.sin(a) * 260));
       const ent = this.createEnemyEntity(tpl, ex, ey);
       const isGold = p === 0;
       this.promoteToElite(ent, isGold ? 'gold' : 'blue', diffCfg.eliteAffixCount + (isGold ? 1 : 0));
@@ -3487,8 +3610,26 @@ export class CombatEngine {
     ctx.fillStyle = theme.floor;
     ctx.fillRect(0, 0, ARENA_W, ARENA_H);
     ctx.strokeStyle = theme.border;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(8, 8, ARENA_W - 16, ARENA_H - 16);
+    ctx.lineWidth = 6;
+    ctx.strokeRect(10, 10, ARENA_W - 20, ARENA_H - 20);
+
+    // 宽广战场地砖纹理线（增强 2400×1560 大地图走位速度感）
+    ctx.save();
+    ctx.strokeStyle = 'rgba(31, 29, 26, 0.045)';
+    ctx.lineWidth = 1.5;
+    for (let gx = 200; gx < ARENA_W; gx += 200) {
+      ctx.beginPath();
+      ctx.moveTo(gx, 16);
+      ctx.lineTo(gx, ARENA_H - 16);
+      ctx.stroke();
+    }
+    for (let gy = 200; gy < ARENA_H; gy += 200) {
+      ctx.beginPath();
+      ctx.moveTo(16, gy);
+      ctx.lineTo(ARENA_W - 16, gy);
+      ctx.stroke();
+    }
+    ctx.restore();
 
     // 五州专属环境粒子（竹叶/火星/紫电/仙尘）
     for (const ap of this.ambientParticles) {
@@ -3500,18 +3641,55 @@ export class CombatEngine {
     }
     ctx.globalAlpha = 1;
 
-    // 水墨八卦阵
+    // 水墨八卦阵（大地图中心与四象方位印记）
     ctx.save();
     ctx.translate(ARENA_W / 2, ARENA_H / 2);
     ctx.strokeStyle = 'rgba(31, 29, 26, 0.08)';
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.arc(0, 0, 210, 0, Math.PI * 2);
+    ctx.arc(0, 0, 320, 0, Math.PI * 2);
     ctx.stroke();
     ctx.beginPath();
-    ctx.arc(0, 0, 140, 0, Math.PI * 2);
+    ctx.arc(0, 0, 210, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
+
+    // 下一关灵渊传送阵渲染
+    if (this.nextStagePortal) {
+      const pt = this.nextStagePortal;
+      const t = this.lastTs * 0.0025;
+      const isBossNext = this.stageIndex + 1 === this.totalStages;
+      const pColor = isBossNext ? '#ff5722' : '#2de37e';
+      ctx.save();
+      ctx.translate(pt.x, pt.y);
+      ctx.rotate(t);
+      ctx.beginPath();
+      ctx.arc(0, 0, pt.radius, 0, Math.PI * 2);
+      ctx.fillStyle = isBossNext ? 'rgba(255, 87, 34, 0.22)' : 'rgba(45, 227, 126, 0.22)';
+      ctx.fill();
+      ctx.strokeStyle = pColor;
+      ctx.lineWidth = 4;
+      ctx.setLineDash([14, 8]);
+      ctx.stroke();
+      ctx.rotate(-t * 2.2);
+      ctx.beginPath();
+      ctx.arc(0, 0, pt.radius * 0.62, 0, Math.PI * 2);
+      ctx.strokeStyle = '#ffd35c';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.font = '800 13px "Songti SC", serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = pColor;
+      ctx.fillText(
+        isBossNext ? '✦ 踏入传送阵 · 终极 Boss 关 ✦' : `✦ 踏入传送阵 · 第 ${this.stageIndex + 1} 关 ✦`,
+        pt.x,
+        pt.y - pt.radius - 12
+      );
+      ctx.restore();
+    }
 
     if (this.ultActiveTimer > 0) {
       ctx.save();
@@ -4019,22 +4197,82 @@ export class CombatEngine {
       ctx.restore();
     }
 
+    // 右上角战场迷你雷达小地图（适配 2400×1560 宽广战场）
+    {
+      const mw = 132;
+      const mh = 86;
+      const mx = vw - mw - 14;
+      const my = 56;
+      ctx.save();
+      ctx.fillStyle = 'rgba(20, 18, 16, 0.68)';
+      ctx.fillRect(mx, my, mw, mh);
+      ctx.strokeStyle = 'rgba(212, 163, 59, 0.72)';
+      ctx.lineWidth = 1.4;
+      ctx.strokeRect(mx, my, mw, mh);
+
+      // 传送阵
+      if (this.nextStagePortal) {
+        const px = mx + (this.nextStagePortal.x / ARENA_W) * mw;
+        const py = my + (this.nextStagePortal.y / ARENA_H) * mh;
+        ctx.beginPath();
+        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.strokeStyle = '#2de37e';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
+      // 光柱掉落物
+      for (const d of this.groundDrops) {
+        if (d.beamHeight < 70) continue;
+        const dx = mx + (d.x / ARENA_W) * mw;
+        const dy = my + (d.y / ARENA_H) * mh;
+        ctx.fillStyle = d.color;
+        ctx.fillRect(dx - 1.5, dy - 1.5, 3, 3);
+      }
+      // 怪物 / 精英 / Boss
+      for (const e of this.enemies) {
+        const ex = mx + (e.x / ARENA_W) * mw;
+        const ey = my + (e.y / ARENA_H) * mh;
+        ctx.beginPath();
+        const r = e.tpl.isBoss ? 4 : e.eliteTier === 'gold' ? 3 : e.eliteTier === 'blue' ? 2.5 : 1.7;
+        ctx.arc(ex, ey, r, 0, Math.PI * 2);
+        ctx.fillStyle = e.tpl.isBoss
+          ? '#ff334b'
+          : e.eliteTier === 'gold'
+          ? '#ffd35c'
+          : e.eliteTier === 'blue'
+          ? '#5aa9ff'
+          : '#d9534f';
+        ctx.fill();
+      }
+      // 玩家当前位置
+      const plx = mx + (this.px / ARENA_W) * mw;
+      const ply = my + (this.py / ARENA_H) * mh;
+      ctx.beginPath();
+      ctx.arc(plx, ply, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#2de37e';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
+
     if (this.massacreCombo >= 5) {
       ctx.save();
-      const bx = vw - 160;
-      const by = 62;
+      const bx = vw - 146;
+      const by = 148;
       ctx.fillStyle = 'rgba(22, 16, 14, 0.8)';
-      ctx.fillRect(bx, by, 144, 44);
+      ctx.fillRect(bx, by, 132, 42);
       ctx.strokeStyle = this.massacreCombo >= 30 ? '#ff8a2b' : '#ffd35c';
       ctx.lineWidth = 1.6;
-      ctx.strokeRect(bx, by, 144, 44);
-      ctx.font = '800 17px "Songti SC", serif';
+      ctx.strokeRect(bx, by, 132, 42);
+      ctx.font = '800 16px "Songti SC", serif';
       ctx.fillStyle = this.massacreCombo >= 30 ? '#ff8a2b' : '#ffd35c';
       ctx.textAlign = 'center';
-      ctx.fillText(`🔥 ${this.massacreCombo} 连杀`, bx + 72, by + 20);
+      ctx.fillText(`🔥 ${this.massacreCombo} 连杀`, bx + 66, by + 19);
       const pct = Math.max(0, Math.min(1, this.massacreTimer / 4.2));
       ctx.fillStyle = '#b83b2a';
-      ctx.fillRect(bx + 10, by + 31, 124 * pct, 5);
+      ctx.fillRect(bx + 10, by + 29, 112 * pct, 5);
       ctx.restore();
     }
 
@@ -4091,13 +4329,31 @@ export class CombatEngine {
       bossTitle: boss?.tpl.title,
       bossHp: boss ? Math.max(0, Math.round(boss.hp)) : undefined,
       bossMaxHp: boss?.maxHp,
-      waveText: this.config.bossId
-        ? `${this.config.title} · ${DIFFICULTY_TIERS[this.getActiveDifficulty()]?.name || '凡尘'}`
-        : `${this.config.title} · ${DIFFICULTY_TIERS[this.getActiveDifficulty()]?.name || '凡尘'} · 第 ${this.currentWave}/${this.totalWaves} 波`,
+      waveText:
+        this.totalStages > 1
+          ? `${this.config.title} · ${DIFFICULTY_TIERS[this.getActiveDifficulty()]?.name || '凡尘'} · 第 ${this.stageIndex}/${this.totalStages} 关${
+              this.stageIndex === this.totalStages ? ' (终极Boss)' : ` · 波 ${this.currentWave}/${this.totalWaves}`
+            }`
+          : this.config.bossId
+          ? `${this.config.title} · ${DIFFICULTY_TIERS[this.getActiveDifficulty()]?.name || '凡尘'}`
+          : `${this.config.title} · ${DIFFICULTY_TIERS[this.getActiveDifficulty()]?.name || '凡尘'} · 第 ${this.currentWave}/${this.totalWaves} 波`,
+      portalReady: Boolean(this.nextStagePortal),
+      portalLabel:
+        this.stageIndex + 1 === this.totalStages
+          ? '踏入终极 Boss 关 →'
+          : `进入第 ${this.stageIndex + 1} 关 →`,
     });
   }
 
   private updateDiabloSystems(dt: number): void {
+    // 踩入下一关灵渊传送阵自动切关
+    if (this.nextStagePortal) {
+      const dist = Math.hypot(this.px - this.nextStagePortal.x, this.py - this.nextStagePortal.y);
+      if (dist <= this.nextStagePortal.radius + 14) {
+        this.enterNextStage();
+        return;
+      }
+    }
     this.swordRainCd = Math.max(0, this.swordRainCd - dt);
     if (this.goldenFrenzyTimer > 0) this.goldenFrenzyTimer = Math.max(0, this.goldenFrenzyTimer - dt);
     if (this.massacreTimer > 0) {

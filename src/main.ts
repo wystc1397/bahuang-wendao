@@ -397,9 +397,9 @@ function renderWorldScreen(): void {
       } else if (selectedNode.type === 'spirit_vein') {
         actionBtn = `<button class="ink-btn jade" data-cultivate>灵脉打坐修炼（耗时 8 日）</button>`;
       } else if (selectedNode.type === 'beast_lair') {
-        actionBtn = `<button class="ink-btn primary" data-fight-lair>入林斩妖（即时战斗）</button>`;
+        actionBtn = `<button class="ink-btn primary" data-fight-lair>入林斩妖（3关连战 · 含Boss）</button>`;
       } else if (selectedNode.type === 'secret_realm') {
-        actionBtn = `<button class="ink-btn primary" data-fight-boss>挑战镇守妖王（Boss 战）</button>`;
+        actionBtn = `<button class="ink-btn primary" data-fight-boss>闯山海秘境（4关递进 · 终极妖王）</button>`;
       } else if (selectedNode.type === 'adventure') {
         actionBtn = selectedNode.cleared
           ? `<button class="ink-btn" disabled>本月机缘已探索（下月刷新）</button>`
@@ -467,6 +467,7 @@ function renderWorldScreen(): void {
         AudioEngine.playClick();
         startCombat({
           realmLevel: selectedNode.realmLevel,
+          totalStages: 3,
           waveCount: 2,
           title: selectedNode.name,
         });
@@ -477,7 +478,8 @@ function renderWorldScreen(): void {
         AudioEngine.playClick();
         startCombat({
           realmLevel: selectedNode.realmLevel,
-          bossId: selectedNode.bossId,
+          totalStages: 4,
+          finalBossId: selectedNode.bossId,
           title: selectedNode.name,
         });
       });
@@ -729,6 +731,7 @@ function startCombat(config: CombatConfig): void {
         </div>
         <div class="hud-group">
           <span class="hud-card" id="combat-wave-text" style="font-size:12px;font-weight:700;">${config.title}</span>
+          <button class="ink-btn primary" id="btn-next-stage" style="display:none;box-shadow:0 0 12px rgba(45,227,126,0.75);">进入下一关 →</button>
           <button class="ink-btn jade" id="btn-switch-art" style="display:none;">切宝</button>
           ${
             save.equippedDomain
@@ -796,6 +799,7 @@ function startCombat(config: CombatConfig): void {
   const btnAuto = document.getElementById('btn-auto-atk')!;
   const btnDomain = document.getElementById('btn-domain') as HTMLButtonElement | null;
   const btnSwitchArt = document.getElementById('btn-switch-art') as HTMLButtonElement | null;
+  const btnNextStage = document.getElementById('btn-next-stage') as HTMLButtonElement | null;
 
   const heroSchool = save.equipped.attack?.school || 'sword';
   const onHudUpdate = (hud: CombatHudSnapshot) => {
@@ -836,6 +840,10 @@ function startCombat(config: CombatConfig): void {
         : `${hud.domainName?.slice(0, 4) || '法则领域'}`;
     }
     waveEl.textContent = hud.waveText;
+    if (btnNextStage) {
+      btnNextStage.style.display = hud.portalReady ? 'inline-flex' : 'none';
+      if (hud.portalLabel) btnNextStage.textContent = `✦ ${hud.portalLabel}`;
+    }
     cntHp.textContent = String(hud.hpPills);
     cntMp.textContent = String(hud.mpPills);
     btnAuto.textContent = hud.autoAttack ? '自动普攻: 开' : '自动普攻: 关';
@@ -1108,6 +1116,10 @@ function startCombat(config: CombatConfig): void {
   btnSwitchArt?.addEventListener('click', () => {
     AudioEngine.unlock();
     combatEngine?.switchArtifact();
+  });
+  btnNextStage?.addEventListener('click', () => {
+    AudioEngine.unlock();
+    combatEngine?.enterNextStage();
   });
   document.getElementById('btn-retreat')?.addEventListener('click', () => {
     combatEngine?.retreat();
