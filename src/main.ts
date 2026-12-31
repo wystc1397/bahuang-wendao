@@ -1,6 +1,7 @@
 import './styles/ink.css';
 import './styles/cultivation.css';
 import { portrait, skillArt, beastArt, sectArt, gemArt } from './art/Atlas';
+import { preloadGameAssets } from './art/Preloader';
 import { CombatConfig, CombatEngine, CombatHudSnapshot, CombatResult } from './combat/CombatEngine';
 import { AudioEngine } from './core/AudioEngine';
 import { PwaManager } from './core/PwaManager';
@@ -1135,4 +1136,6 @@ function startCombat(config: CombatConfig): void {
   });
 }
 
-renderTitleScreen();
+preloadGameAssets(() => {
+  renderTitleScreen();
+});
