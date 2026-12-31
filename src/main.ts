@@ -4,6 +4,7 @@ import { CombatConfig, CombatEngine, CombatHudSnapshot, CombatResult } from './c
 import { AudioEngine } from './core/AudioEngine';
 import { PwaManager } from './core/PwaManager';
 import {
+  addGem,
   addLog,
   addMaterial,
   advanceDays,
@@ -18,11 +19,12 @@ import {
   triggerRevengeOnKill,
 } from './core/GameState';
 import { SaveManager } from './core/SaveManager';
+import { DIFFICULTY_TIERS, EQUIP_QUALITY_META, GEM_DEFS, GEM_TIER_NAMES } from './data/equipment';
 import { ADVENTURE_EVENTS } from './data/events';
 import { MATERIALS, RARITY_LABEL, REALMS } from './data/realms';
 import { rollInnateTraits } from './data/traits';
 import { SECT_RANK_INFO, SECTS } from './data/worldSocial';
-import { ElementSchool, InnateTrait, MapNode, NpcEntity, SaveData } from './types/game';
+import { DifficultyLevel, ElementSchool, InnateTrait, MapNode, NpcEntity, SaveData } from './types/game';
 import {
   openAdventureModal,
   openAlchemyModal,
@@ -33,6 +35,7 @@ import {
   openTownModal,
 } from './ui/Modals';
 import { openCodexAndAchievementModal, openTowerModal } from './ui/EndgameModals';
+import { openEquipmentModal } from './ui/EquipmentModals';
 import { openArtifactVaultModal, openGachaModal } from './ui/GachaModals';
 import { openGlobalMapModal } from './ui/GlobalMapModal';
 import { openMinigameHubModal } from './ui/MinigameModals';
@@ -269,6 +272,7 @@ function renderWorldScreen(): void {
         </div>
         <div class="hud-group">
           <div class="hud-card" id="world-time-hud" style="text-align:right;"></div>
+          <button class="ink-btn" id="btn-difficulty" title="点击切换暗黑苦难难度（提升怪海密度与神装掉率）">难度：凡尘</button>
           <button class="ink-btn jade" id="btn-global-map">全局地图</button>
           <button class="ink-btn" id="btn-settings">纪事/存档</button>
         </div>
@@ -289,6 +293,7 @@ function renderWorldScreen(): void {
           </div>
           <div class="hud-actions">
             <button class="ink-btn" id="btn-drawer-toggle">✦ 百宝匣</button>
+            <button class="ink-btn jade" id="btn-equipment">⚔ 仙装</button>
             <button class="ink-btn primary" id="btn-gacha">祈愿</button>
             <button class="ink-btn jade" id="btn-minigame">游艺</button>
             <button class="ink-btn primary" id="btn-breakthrough">突破</button>
@@ -361,6 +366,14 @@ function renderWorldScreen(): void {
     if (btBtn) {
       btBtn.textContent = canBt ? '境界突破!' : '突破';
       btBtn.style.boxShadow = canBt ? '0 0 12px rgba(184,59,42,0.65)' : '';
+    }
+
+    const diffBtn = document.getElementById('btn-difficulty') as HTMLButtonElement;
+    if (diffBtn) {
+      const dCfg = DIFFICULTY_TIERS[s.difficulty || 0] || DIFFICULTY_TIERS[0];
+      diffBtn.textContent = `难度：${dCfg.name}${dCfg.mfBonus > 0 ? ` (+${dCfg.mfBonus}%MF)` : ''}`;
+      diffBtn.style.borderColor = dCfg.color;
+      diffBtn.style.color = dCfg.color;
     }
 
     const insp = document.getElementById('node-inspector');
@@ -567,6 +580,22 @@ function renderWorldScreen(): void {
   document.getElementById('btn-drawer-toggle')?.addEventListener('click', () => {
     AudioEngine.playClick();
     drawerEl?.classList.toggle('open');
+  });
+
+  document.getElementById('btn-equipment')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    closeDrawer();
+    openEquipmentModal(save, refreshWorldHud);
+  });
+
+  document.getElementById('btn-difficulty')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    const next = (((save.difficulty || 0) + 1) % DIFFICULTY_TIERS.length) as DifficultyLevel;
+    save.difficulty = next;
+    SaveManager.save(save);
+    const dCfg = DIFFICULTY_TIERS[next];
+    showToast(`已切换至【${dCfg.name} · ${dCfg.tag}】：${dCfg.desc}`, 3400);
+    refreshWorldHud();
   });
 
   document.getElementById('btn-char')?.addEventListener('click', () => {
@@ -923,19 +952,59 @@ function startCombat(config: CombatConfig): void {
       }
     }
 
+    if (res.victory && res.droppedGear.length > 0) {
+      if (!save.gearBag) save.gearBag = [];
+      for (const g of res.droppedGear) {
+        save.gearBag.unshift(g);
+      }
+    }
+    if (res.victory && res.droppedGems.length > 0) {
+      for (const gm of res.droppedGems) {
+        addGem(save, gm.color, gm.tier, 1);
+      }
+    }
+
+    const gearLinesHtml =
+      res.victory && res.droppedGear.length > 0
+        ? `<div style="margin:6px 0;padding:7px 9px;background:rgba(31,29,26,0.06);border-radius:5px;">
+            <div style="font-size:12px;font-weight:700;margin-bottom:4px;">⚔ 仙装战利品 (${res.droppedGear.length}件，已入行囊)：</div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">
+              ${res.droppedGear
+                .map((g) => {
+                  const q = EQUIP_QUALITY_META[g.quality];
+                  return `<span class="tag-pill" style="border-color:${q.color};color:${q.color};font-weight:700;">[${q.name}] ${g.name}</span>`;
+                })
+                .join('')}
+            </div>
+          </div>`
+        : '';
+
+    const gemLinesHtml =
+      res.victory && res.droppedGems.length > 0
+        ? `<div style="margin:6px 0;font-size:12px;font-weight:700;">
+            ◆ 宝石掉落：${res.droppedGems
+              .map((gm) => {
+                const def = GEM_DEFS[gm.color];
+                return `<span style="color:${def.hex};margin-right:6px;">${GEM_TIER_NAMES[gm.tier]}·${def.name.slice(0, 2)}</span>`;
+              })
+              .join('')}
+          </div>`
+        : '';
+
     const monthMsg = advanceDays(save, 2);
     addLog(
       save,
       `${config.title}${res.victory ? '大获全胜' : '重伤撤退'}：修为 +${expActual}，灵石 +${goldActual}${
-        res.droppedSkill ? `，获功法【${res.droppedSkill.name}】` : ''
-      }。`
+        res.droppedGear.length > 0 ? `，爆出仙装 ×${res.droppedGear.length}` : ''
+      }${res.droppedSkill ? `，获功法【${res.droppedSkill.name}】` : ''}。`
     );
     SaveManager.save(save);
 
+    const diffName = DIFFICULTY_TIERS[res.difficultyLevel]?.name || '凡尘';
     const backdrop = document.createElement('div');
     backdrop.className = 'modal-backdrop';
     backdrop.innerHTML = `
-      <div class="modal-panel" style="max-width:460px;">
+      <div class="modal-panel" style="max-width:520px;">
         <div class="modal-header">
           <h2>${res.victory ? '✦ 凯旋而归 ✦' : '重伤暂避'}</h2>
         </div>
@@ -944,28 +1013,43 @@ function startCombat(config: CombatConfig): void {
             ${res.victory ? '道友仙法纵横，此战大获全胜！' : '敌势凶猛，你施展保命身法撤回大地图，建议前往客栈休整。'}
           </p>
           <div class="stat-strip" style="margin-bottom:10px;">
+            <span>难度 <b>${diffName}</b></span>
             <span>修为 <b>+${expActual}</b></span>
             <span>灵石 <b>+${goldActual}</b></span>
+            ${res.maxCombo >= 5 ? `<span>最高连杀 <b>🔥${res.maxCombo}</b></span>` : ''}
           </div>
           ${socialNote ? `<p style="font-size:13px;color:var(--vermilion);font-weight:700;">${socialNote}</p>` : ''}
+          ${gearLinesHtml}
+          ${gemLinesHtml}
           ${
             matLines.length > 0
-              ? `<p style="font-size:13px;color:var(--jade);font-weight:700;">天材地宝/灵草掉落：${matLines.join('、')}</p>`
+              ? `<p style="font-size:12.5px;color:var(--jade);font-weight:700;">天材地宝/灵草掉落：${matLines.join('、')}</p>`
               : ''
           }
           ${
             res.droppedSkill
-              ? `<p style="font-size:13px;color:var(--vermilion);font-weight:700;">秘籍掉落：【${RARITY_LABEL[res.droppedSkill.rarity]}】${res.droppedSkill.name}（已入行囊）</p>`
+              ? `<p style="font-size:12.5px;color:var(--vermilion);font-weight:700;">秘籍掉落：【${RARITY_LABEL[res.droppedSkill.rarity]}】${res.droppedSkill.name}（已入行囊）</p>`
               : ''
           }
           ${monthMsg ? `<p style="font-size:12px;color:var(--ink-soft);">${monthMsg}</p>` : ''}
-          <div style="text-align:right;margin-top:12px;">
+          <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px;">
+            ${
+              res.victory && (res.droppedGear.length > 0 || res.droppedGems.length > 0)
+                ? `<button class="ink-btn jade" id="btn-combat-gear">⚔ 立即查看仙装</button>`
+                : ''
+            }
             <button class="ink-btn primary" id="btn-combat-back">返回八荒大地图</button>
           </div>
         </div>
       </div>
     `;
     document.body.appendChild(backdrop);
+    document.getElementById('btn-combat-gear')?.addEventListener('click', () => {
+      AudioEngine.playClick();
+      backdrop.remove();
+      renderWorldScreen();
+      openEquipmentModal(save, () => renderWorldScreen());
+    });
     document.getElementById('btn-combat-back')?.addEventListener('click', () => {
       AudioEngine.playClick();
       backdrop.remove();

@@ -282,6 +282,33 @@ class AudioEngineImpl {
       osc.stop(t + 1.45);
     });
   }
+
+  // 暗黑式光柱爆装清脆叮咚音效
+  public playLootDrop(tier: 'normal' | 'orange' | 'set' | 'primal'): void {
+    const ctx = this.getContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const notes =
+      tier === 'primal'
+        ? [523.25, 659.25, 783.99, 1046.5, 1318.5]
+        : tier === 'set'
+        ? [587.33, 880.0, 1174.66]
+        : tier === 'orange'
+        ? [523.25, 783.99, 1046.5]
+        : [660.0];
+    notes.forEach((f, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = tier === 'normal' ? 'sine' : 'triangle';
+      const t = now + idx * 0.055;
+      osc.frequency.setValueAtTime(f, t);
+      gain.gain.setValueAtTime(tier === 'normal' ? 0.04 : 0.11, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + (tier === 'normal' ? 0.16 : 0.55));
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.58);
+    });
+  }
 }
 
 export const AudioEngine = new AudioEngineImpl();

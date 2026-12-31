@@ -378,6 +378,67 @@ export interface ShopStock {
   artifacts?: ArtifactItem[];
 }
 
+export type EquipSlot = 'weapon' | 'armor' | 'boots' | 'helm' | 'amulet' | 'ring';
+
+export type EquipQuality = 'white' | 'blue' | 'yellow' | 'orange' | 'set' | 'primal';
+
+export type EquipSetId =
+  | 'set_sword'
+  | 'set_fire'
+  | 'set_blood'
+  | 'set_summon'
+  | 'set_frost'
+  | 'set_treasure';
+
+export type GemColor = 'ruby' | 'sapphire' | 'emerald' | 'amethyst' | 'diamond';
+
+export type DifficultyLevel = 0 | 1 | 2 | 3 | 4;
+
+export interface GemStack {
+  color: GemColor;
+  tier: number; // 1..6
+  count: number;
+}
+
+export interface SocketedGem {
+  color: GemColor;
+  tier: number; // 1..6
+}
+
+export interface EquipAffix {
+  label: string;
+  hp?: number;
+  hpPct?: number;
+  atk?: number;
+  atkPct?: number;
+  def?: number;
+  crit?: number;
+  critDmgPct?: number;
+  speedPct?: number;
+  cdReducePct?: number;
+  lifestealPct?: number;
+  mfPct?: number;
+  eliteDmgPct?: number;
+  dmgReducePct?: number;
+}
+
+export interface EquipItem {
+  id: string;
+  name: string;
+  slot: EquipSlot;
+  quality: EquipQuality;
+  realmLevel: number;
+  setId?: EquipSetId;
+  legendaryKey?: string;
+  legendaryDesc?: string;
+  baseAtk?: number;
+  baseHp?: number;
+  baseDef?: number;
+  affixes: EquipAffix[];
+  maxSockets: number;
+  gems: SocketedGem[];
+}
+
 export interface PlayerStats {
   maxHp: number;
   hp: number;
@@ -386,12 +447,23 @@ export interface PlayerStats {
   atk: number;
   def: number;
   crit: number;
+  critDmgPct: number;
   moveSpeed: number;
   comprehension: number;
   luck: number;
   aptitude: Record<ElementSchool, number>;
   cdReducePct: number;
   expPct: number;
+  lifestealPct: number;
+  mfPct: number;
+  eliteDmgPct: number;
+  dmgReducePct: number;
+  chainLightningPct: number;
+  thornsPct: number;
+  executePct: number;
+  dodgePct: number;
+  activeSets: Partial<Record<EquipSetId, number>>;
+  legendaryEffects: string[];
 }
 
 export interface SaveData {
@@ -433,6 +505,12 @@ export interface SaveData {
   conqueredSects?: string[]; // 已一统臣服的其他宗门 ID
   defeatedBosses?: string[]; // 已击败的山海经 Boss 图鉴 ID
   claimedAchievements?: string[]; // 已领取的成就 ID
+  // 阶段 7 暗黑刷宝流：6 部位仙装、绿装套装、5 色宝石、5 档苦难难度
+  equippedGear?: Partial<Record<EquipSlot, EquipItem>>;
+  gearBag?: EquipItem[];
+  gemBag?: GemStack[];
+  forgeIron?: number; // 淬炼玄铁（分解装备获取，用于洗炼词条与装备打孔）
+  difficulty?: DifficultyLevel;
   materials: InventoryMaterial[];
   mapNodes: MapNode[];
   currentNodeId: string;

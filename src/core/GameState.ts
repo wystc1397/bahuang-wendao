@@ -1,3 +1,10 @@
+import {
+  EQUIP_QUALITY_META,
+  EQUIP_SLOT_META,
+  EQUIP_SLOTS,
+  rerollGearAffixes,
+  rollEquipmentDrop,
+} from '../data/equipment';
 import { MONTHLY_BUFFS } from '../data/events';
 import { createDefaultGachaState, getArtifactTemplate } from '../data/gachaArtifacts';
 import { ALL_SCHOOLS, ARTIFACT_TEMPLATES, MATERIALS, REALMS } from '../data/realms';
@@ -12,6 +19,10 @@ import {
 import {
   ArtifactItem,
   ElementSchool,
+  EquipItem,
+  EquipQuality,
+  EquipSetId,
+  GemColor,
   InnateTrait,
   NpcEntity,
   PlayerStats,
@@ -109,6 +120,18 @@ export function migrateSave(save: SaveData): SaveData {
   if (!save.conqueredSects) save.conqueredSects = [];
   if (!save.defeatedBosses) save.defeatedBosses = [];
   if (!save.claimedAchievements) save.claimedAchievements = [];
+  // 阶段 7 暗黑刷宝流数据迁移
+  if (!save.equippedGear) save.equippedGear = {};
+  if (!save.gearBag) save.gearBag = [];
+  if (!save.gemBag) {
+    save.gemBag = [
+      { color: 'ruby', tier: 1, count: 2 },
+      { color: 'emerald', tier: 1, count: 2 },
+      { color: 'diamond', tier: 1, count: 1 },
+    ];
+  }
+  if (typeof save.forgeIron !== 'number') save.forgeIron = 60;
+  if (typeof save.difficulty !== 'number') save.difficulty = 0;
   return save;
 }
 
@@ -163,6 +186,26 @@ export function createNewSave(
     conqueredSects: [],
     defeatedBosses: [],
     claimedAchievements: [],
+    equippedGear: {
+      weapon: (() => {
+        const w = rollEquipmentDrop(0, 0, 'blue');
+        w.slot = 'weapon';
+        w.name = '青锋试炼剑';
+        w.baseAtk = 32;
+        w.baseHp = undefined;
+        w.baseDef = undefined;
+        w.maxSockets = Math.max(1, w.maxSockets);
+        return w;
+      })(),
+    },
+    gearBag: [],
+    gemBag: [
+      { color: 'ruby', tier: 1, count: 2 },
+      { color: 'emerald', tier: 1, count: 2 },
+      { color: 'diamond', tier: 1, count: 1 },
+    ],
+    forgeIron: 60,
+    difficulty: 0,
     materials: [
       { id: 'pill_hp_1', count: 5 },
       { id: 'pill_mp_1', count: 4 },
@@ -258,11 +301,22 @@ export function computePlayerStats(save: SaveData): PlayerStats {
   let atk = realm.baseAtk * subScale * btScale;
   let def = realm.baseDef * subScale * btScale;
   let crit = 10;
+  let critDmgPct = 175;
   let moveSpeed = 205;
   let comprehension = save.baseComprehension;
   let luck = save.baseLuck;
   let cdReducePct = 0;
   let expPct = 0;
+  let lifestealPct = 0;
+  let mfPct = 0;
+  let eliteDmgPct = 0;
+  let dmgReducePct = 0;
+  let chainLightningPct = 0;
+  let thornsPct = 0;
+  let executePct = 0;
+  let dodgePct = 0;
+  const activeSets: Partial<Record<EquipSetId, number>> = {};
+  const legendaryEffects: string[] = [];
 
   const aptitude = {} as Record<ElementSchool, number>;
   for (const sc of ALL_SCHOOLS) {
@@ -389,6 +443,93 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     expPct += save.monthlyBuff.expPct;
   }
 
+  // 阶段 7：6 部位暗黑仙装 + 宝石镶嵌 + 套装 2/4/6 件加成 + 传奇特效
+  if (save.equippedGear) {
+    for (const slot of EQUIP_SLOTS) {
+      const item = save.equippedGear[slot];
+      if (!item) continue;
+      if (item.baseAtk) atk += item.baseAtk;
+      if (item.baseHp) hp += item.baseHp;
+      if (item.baseDef) def += item.baseDef;
+      if (item.setId) {
+        activeSets[item.setId] = (activeSets[item.setId] || 0) + 1;
+      }
+      if (item.legendaryKey && !legendaryEffects.includes(item.legendaryKey)) {
+        legendaryEffects.push(item.legendaryKey);
+      }
+      for (const af of item.affixes) {
+        if (af.hp) hp += af.hp;
+        if (af.hpPct) hpPct += af.hpPct;
+        if (af.atk) atk += af.atk;
+        if (af.atkPct) atkPct += af.atkPct;
+        if (af.def) def += af.def;
+        if (af.crit) crit += af.crit;
+        if (af.critDmgPct) critDmgPct += af.critDmgPct;
+        if (af.speedPct) speedPct += af.speedPct;
+        if (af.cdReducePct) cdReducePct += af.cdReducePct;
+        if (af.lifestealPct) lifestealPct += af.lifestealPct;
+        if (af.mfPct) mfPct += af.mfPct;
+        if (af.eliteDmgPct) eliteDmgPct += af.eliteDmgPct;
+        if (af.dmgReducePct) dmgReducePct += af.dmgReducePct;
+      }
+      // 宝石按部位（武器/防具/饰品）生效
+      const cat = EQUIP_SLOT_META[slot].category;
+      for (const gem of item.gems) {
+        const t = gem.tier;
+        if (gem.color === 'ruby') {
+          if (cat === 'weapon') atkPct += t * 0.09;
+          else if (cat === 'armor') hpPct += t * 0.1;
+          else critDmgPct += t * 18;
+        } else if (gem.color === 'sapphire') {
+          if (cat === 'weapon') cdReducePct += t * 4;
+          else if (cat === 'armor') {
+            mpPct += t * 0.12;
+            defPct += t * 0.08;
+          } else {
+            cdReducePct += t * 3;
+            lifestealPct += t * 2;
+          }
+        } else if (gem.color === 'emerald') {
+          if (cat === 'weapon') crit += t * 4;
+          else if (cat === 'armor') {
+            speedPct += t * 0.04;
+            dodgePct += t * 3;
+          } else {
+            for (const sc of ALL_SCHOOLS) aptitude[sc] += t * 10;
+          }
+        } else if (gem.color === 'amethyst') {
+          if (cat === 'weapon') chainLightningPct += t * 8;
+          else if (cat === 'armor') thornsPct += t * 25;
+          else eliteDmgPct += t * 10;
+        } else if (gem.color === 'diamond') {
+          if (cat === 'weapon') executePct += t * 10;
+          else if (cat === 'armor') dmgReducePct += t * 4;
+          else mfPct += t * 22;
+        }
+      }
+    }
+  }
+
+  // 套装静态属性汇总
+  if ((activeSets.set_sword || 0) >= 2) crit += 10;
+  if ((activeSets.set_fire || 0) >= 2) {
+    atkPct += 0.2;
+    critDmgPct += 35;
+  }
+  if ((activeSets.set_fire || 0) >= 6) cdReducePct += 20;
+  if ((activeSets.set_blood || 0) >= 2) {
+    lifestealPct += 12;
+    atkPct += 0.18;
+  }
+  if ((activeSets.set_summon || 0) >= 2) hpPct += 0.25;
+  if ((activeSets.set_treasure || 0) >= 2) {
+    expPct += 0.8;
+    speedPct += 0.15;
+  }
+  if ((activeSets.set_treasure || 0) >= 4) mfPct += 120;
+  if (legendaryEffects.includes('leg_boss_slayer')) eliteDmgPct += 45;
+  if (legendaryEffects.includes('leg_gold_nova')) mfPct += 60;
+
   const mainSchool = save.equipped.attack?.school || 'sword';
   atkPct += (aptitude[mainSchool] || 0) * 0.003;
 
@@ -402,13 +543,24 @@ export function computePlayerStats(save: SaveData): PlayerStats {
     mp: Math.max(0, Math.round(maxMp * Math.max(0, Math.min(1, save.mpRatio)))),
     atk: Math.max(10, Math.round(atk * (1 + atkPct))),
     def: Math.max(2, Math.round(def * (1 + defPct))),
-    crit: Math.min(90, Math.round(crit)),
+    crit: Math.min(95, Math.round(crit)),
+    critDmgPct: Math.round(critDmgPct),
     moveSpeed: Math.round(moveSpeed * (1 + speedPct)),
     comprehension,
     luck,
     aptitude,
-    cdReducePct: Math.min(60, cdReducePct),
+    cdReducePct: Math.min(65, cdReducePct),
     expPct,
+    lifestealPct: Math.min(60, Math.round(lifestealPct)),
+    mfPct: Math.round(mfPct),
+    eliteDmgPct: Math.round(eliteDmgPct),
+    dmgReducePct: Math.min(65, Math.round(dmgReducePct)),
+    chainLightningPct: Math.min(85, Math.round(chainLightningPct)),
+    thornsPct: Math.round(thornsPct),
+    executePct: Math.round(executePct),
+    dodgePct: Math.min(45, Math.round(dodgePct)),
+    activeSets,
+    legendaryEffects,
   };
 }
 
@@ -628,7 +780,148 @@ export function gainGold(save: SaveData, rawAmount: number): number {
   let mult = 1;
   if (save.destinies.includes('destiny_enlightenment')) mult += 0.35;
   if (save.monthlyBuff?.goldPct) mult += save.monthlyBuff.goldPct;
+  const stats = computePlayerStats(save);
+  if ((stats.activeSets.set_treasure || 0) >= 2) mult += 0.8;
   const actual = Math.round(rawAmount * mult);
   save.gold += actual;
   return actual;
+}
+
+// ==========================================
+// 阶段 7：暗黑仙装与宝石镶嵌/合成/分解系统
+// ==========================================
+export function addGem(save: SaveData, color: GemColor, tier: number, delta: number): void {
+  if (!save.gemBag) save.gemBag = [];
+  const t = Math.max(1, Math.min(6, tier));
+  const stack = save.gemBag.find((g) => g.color === color && g.tier === t);
+  if (stack) {
+    stack.count = Math.max(0, stack.count + delta);
+    if (stack.count <= 0) {
+      save.gemBag = save.gemBag.filter((g) => g.count > 0);
+    }
+  } else if (delta > 0) {
+    save.gemBag.push({ color, tier: t, count: delta });
+  }
+}
+
+export function equipGearItem(save: SaveData, itemId: string): boolean {
+  if (!save.gearBag) save.gearBag = [];
+  if (!save.equippedGear) save.equippedGear = {};
+  const idx = save.gearBag.findIndex((g) => g.id === itemId);
+  if (idx < 0) return false;
+  const item = save.gearBag[idx];
+  const prev = save.equippedGear[item.slot];
+  save.gearBag.splice(idx, 1);
+  if (prev) {
+    save.gearBag.unshift(prev);
+  }
+  save.equippedGear[item.slot] = item;
+  return true;
+}
+
+export function unequipGearSlot(save: SaveData, slot: EquipItem['slot']): boolean {
+  if (!save.equippedGear?.[slot]) return false;
+  if (!save.gearBag) save.gearBag = [];
+  const prev = save.equippedGear[slot]!;
+  delete save.equippedGear[slot];
+  save.gearBag.unshift(prev);
+  return true;
+}
+
+export function socketGem(save: SaveData, item: EquipItem, color: GemColor, tier: number): boolean {
+  if (item.gems.length >= item.maxSockets) return false;
+  const stack = save.gemBag?.find((g) => g.color === color && g.tier === tier);
+  if (!stack || stack.count <= 0) return false;
+  addGem(save, color, tier, -1);
+  item.gems.push({ color, tier });
+  return true;
+}
+
+export function unsocketGem(save: SaveData, item: EquipItem, socketIdx: number): boolean {
+  const gem = item.gems[socketIdx];
+  if (!gem) return false;
+  item.gems.splice(socketIdx, 1);
+  addGem(save, gem.color, gem.tier, 1);
+  return true;
+}
+
+export function combineGems(save: SaveData, color: GemColor, tier: number): boolean {
+  if (tier >= 6) return false;
+  const stack = save.gemBag?.find((g) => g.color === color && g.tier === tier);
+  if (!stack || stack.count < 3) return false;
+  addGem(save, color, tier, -3);
+  addGem(save, color, tier + 1, 1);
+  return true;
+}
+
+export function combineAllGems(save: SaveData): number {
+  let merges = 0;
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const list = [...(save.gemBag || [])];
+    for (const g of list) {
+      if (g.tier < 6 && g.count >= 3) {
+        const times = Math.floor(g.count / 3);
+        addGem(save, g.color, g.tier, -times * 3);
+        addGem(save, g.color, g.tier + 1, times);
+        merges += times;
+        changed = true;
+      }
+    }
+  }
+  return merges;
+}
+
+export function salvageGearItem(save: SaveData, itemId: string): number {
+  if (!save.gearBag) return 0;
+  const idx = save.gearBag.findIndex((g) => g.id === itemId);
+  if (idx < 0) return 0;
+  const item = save.gearBag[idx];
+  // 返还镶嵌中的宝石，防止误损
+  for (const gem of item.gems) {
+    addGem(save, gem.color, gem.tier, 1);
+  }
+  save.gearBag.splice(idx, 1);
+  const iron = EQUIP_QUALITY_META[item.quality].salvageIron;
+  save.forgeIron = (save.forgeIron || 0) + iron;
+  return iron;
+}
+
+export function salvageGearByQualities(save: SaveData, qualities: EquipQuality[]): { count: number; iron: number } {
+  if (!save.gearBag) return { count: 0, iron: 0 };
+  const keep: EquipItem[] = [];
+  let count = 0;
+  let iron = 0;
+  for (const item of save.gearBag) {
+    if (qualities.includes(item.quality)) {
+      for (const gem of item.gems) {
+        addGem(save, gem.color, gem.tier, 1);
+      }
+      count += 1;
+      iron += EQUIP_QUALITY_META[item.quality].salvageIron;
+    } else {
+      keep.push(item);
+    }
+  }
+  save.gearBag = keep;
+  save.forgeIron = (save.forgeIron || 0) + iron;
+  return { count, iron };
+}
+
+export function addGearSocket(save: SaveData, item: EquipItem): boolean {
+  if (item.maxSockets >= 3) return false;
+  const cost = 40;
+  if ((save.forgeIron || 0) < cost) return false;
+  save.forgeIron = (save.forgeIron || 0) - cost;
+  item.maxSockets += 1;
+  return true;
+}
+
+export function rerollGearItem(save: SaveData, item: EquipItem): boolean {
+  const cost = 25;
+  if ((save.forgeIron || 0) < cost) return false;
+  save.forgeIron = (save.forgeIron || 0) - cost;
+  rerollGearAffixes(item);
+  return true;
 }
