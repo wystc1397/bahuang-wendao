@@ -15,7 +15,7 @@
   overflow: hidden;
   isolation: isolate;
   padding: 12px 10px 36px;
-  background: linear-gradient(#03142626, #081c3533 60%, #051929ef), url('../art/scenes/ascension.webp') center / cover;
+  background: linear-gradient(#03142626, #081c3533 60%, #051929ef), var(--art-ascension, url('../art/scenes/ascension.webp')) center / cover;
   border: 1px solid #493926;
   box-shadow: inset 0 0 0 3px #0b1b2d, inset 0 0 0 4px #d3aa66ac;
   border-radius: 5px;
@@ -131,7 +131,7 @@
   border: none;
   padding: 0;
   margin: 0;
-  background: linear-gradient(transparent 58%, #020c20d9), #071728 url('../art/scenes/ascension.webp') center / cover;
+  background: linear-gradient(transparent 58%, #020c20d9), #071728 var(--art-ascension, url('../art/scenes/ascension.webp')) center / cover;
   font-family: "Songti SC", "STSong", serif;
   color: #fff2c5;
 }
@@ -161,7 +161,7 @@
 .ascension-title strong { display: block; font-size: clamp(25px, 7vh, 50px); letter-spacing: .25em; margin-top: 5px; }
 @keyframes reveal-realm { from { opacity: 0; transform: translateY(12px); } }
 .breakthrough-banner {
-  background: linear-gradient(90deg, #061931e8, transparent), url('../art/scenes/ascension.webp') center 38% / cover;
+  background: linear-gradient(90deg, #061931e8, transparent), var(--art-ascension, url('../art/scenes/ascension.webp')) center 38% / cover;
   padding: 20px;
   color: #ffecc2;
   border-radius: 4px;
@@ -181,10 +181,10 @@
   background: no-repeat var(--pos) center / 600% 100%;
   inset: 17% 4%;
 }
-.worn-icon.helm::after { background-image: url('../art/crowns.webp'); }
-.worn-icon.boots::after { background-image: url('../art/boots.webp'); inset: 10% 5%; }
+.worn-icon.helm::after { background-image: var(--art-crowns, url('../art/crowns.webp')); }
+.worn-icon.boots::after { background-image: var(--art-boots, url('../art/boots.webp')); inset: 10% 5%; }
 .worn-icon.weapon::after {
-  background-image: url('../art/weapons.webp');
+  background-image: var(--art-weapons, url('../art/weapons.webp'));
   inset: -6% 31%;
   rotate: 40deg;
 }

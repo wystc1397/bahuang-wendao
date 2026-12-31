@@ -765,7 +765,7 @@ body,
   gap: 8px;
 }
 
-.art.frontier { background-image: url('../art/frontier.webp'); }
+.art.frontier { background-image: var(--art-frontier, url('../art/frontier.webp')); }
 .region-picker {
   display: grid;
   grid-template-columns: repeat(9, 1fr);
@@ -793,10 +793,10 @@ body,
   background: linear-gradient(#fff8df42,#fff8df42), var(--terrain) var(--side, left) center / 200% auto no-repeat;
   overflow: hidden;
 }
-.region-0, .region-1, .region-2 { --terrain: url('../art/scenes/west.webp'); }
-.region-3, .region-4 { --terrain: url('../art/scenes/east.webp'); }
-.region-5, .region-6 { --terrain: url('../art/scenes/coast.webp'); }
-.region-7, .region-8 { --terrain: url('../art/scenes/glacier.webp'); }
+.region-0, .region-1, .region-2 { --terrain: var(--art-west, url('../art/scenes/west.webp')); }
+.region-3, .region-4 { --terrain: var(--art-east, url('../art/scenes/east.webp')); }
+.region-5, .region-6 { --terrain: var(--art-coast, url('../art/scenes/coast.webp')); }
+.region-7, .region-8 { --terrain: var(--art-glacier, url('../art/scenes/glacier.webp')); }
 .region-1 { --side: center; }
 .region-2, .region-4, .region-6, .region-8 { --side: right; }
 .gmap-overview {
@@ -1237,12 +1237,12 @@ body,
   box-shadow: inset 0 0 0 1px #e7c27c, 0 2px 4px #24160836;
   pointer-events: none;
 }
-.heroes { background-image: url('../art/heroes.webp'); border-radius: 50%; margin: 0; }
-.beasts { background-image: url('../art/beasts.webp'); }
-.items { background-image: url('../art/items.webp'); }
+.heroes { background-image: var(--art-heroes, url('../art/heroes.webp')); border-radius: 50%; margin: 0; }
+.beasts { background-image: var(--art-beasts, url('../art/beasts.webp')); }
+.items { background-image: var(--art-items, url('../art/items.webp')); }
 .sects {
   display: block;
-  background-image: url('../art/sects.webp');
+  background-image: var(--art-sects, url('../art/sects.webp'));
   width: 100%;
   aspect-ratio: 2;
   height: auto;
@@ -1269,7 +1269,7 @@ body,
   content: '';
   position: absolute;
   inset: 0;
-  background: url('../art/sects.webp') left top / 205% 510%;
+  background: var(--art-sects, url('../art/sects.webp')) left top / 205% 510%;
   opacity: .35;
   filter: saturate(.6);
 }
@@ -1368,7 +1368,7 @@ body,
   .combat-canvas ~ .hud-top .ink-btn { padding: 5px; font-size: 11px; }
 }
 
-.art.wild { background-image: url('../art/wild.webp'); }
+.art.wild { background-image: var(--art-wild, url('../art/wild.webp')); }
 .bestiary-tabs { grid-template-columns: repeat(5,1fr); }
 .bestiary {
   display: grid;
@@ -1388,4 +1388,58 @@ body,
 .bestiary-tabs button { font-size: 13px; }
 @media (max-width: 620px) {
   .bestiary-tabs { grid-template-columns: repeat(3,1fr); }
+}
+
+#btn-difficulty, .map-actions select {
+  appearance: auto;
+  font-weight: 600;
+  padding: 7px 6px;
+  cursor: pointer;
+}
+#btn-difficulty option { color: var(--ink); }
+.map-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--paper-deep);
+  border-top: 1px solid var(--ink-faint);
+}
+.map-actions select {
+  flex: 1;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 14px;
+  color: #174e4f;
+  border: 1px solid #b9a179;
+  border-radius: 4px;
+  background: var(--paper-card);
+}
+@media (max-height: 500px) {
+  .global-map .modal-header, .map-actions { padding: 5px 10px; }
+  .global-map .modal-body { padding: 6px 10px; }
+  .global-map .region-picker { margin-bottom: 5px; }
+  .global-map .region-picker button { padding: 3px 0; }
+  .global-map .region-picker small { display: inline; margin-left: 2px; }
+  .global-map .modal-body > .gmap-canvas { height: max(154px, 89vh - 192px); }
+  .global-map .modal-body > .gmap-canvas .gmap-label {
+    top: 50%;
+    left: 24px;
+    transform: translateY(-50%);
+  }
+  .global-map .modal-body > .gmap-canvas .label-left { left: auto; right: 24px; }
+
+}
+@media (max-width: 850px) {
+  .world-canvas ~ .hud-top .hud-group, .map-actions { gap: 4px; }
+  .world-canvas ~ .hud-top .ink-btn, .map-actions .ink-btn { padding: 7px 6px; font-size: 12px; }
+  .world-canvas ~ .hud-top .hud-group:last-child { flex-wrap: wrap; justify-content: flex-end; }
+}
+
+@media (max-width: 760px) and (orientation: landscape) {
+  .global-map .region-picker { grid-template-columns: repeat(9, 1fr); gap: 2px; }
+  .global-map .region-picker button { font-size: 12px; padding: 6px 0; }
+  .global-map .region-picker small { display: none; }
+  .global-map .tab-btn { padding: 5px 7px; }
 }

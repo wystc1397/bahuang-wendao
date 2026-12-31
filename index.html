@@ -103,6 +103,11 @@
         color: #ffd966;
         font-variant-numeric: tabular-nums;
       }
+      #boot-actions { margin-top: 12px; font-size: 13px; }
+      #boot-actions button { padding: 6px 14px; margin: 6px 4px 0; border-radius: 4px;
+        color: #ffe6a2; background: transparent; border: 1px solid #c6a368; font: inherit; }
+      #boot-actions #boot-retry { color: #192431; background: #f3d897; font-weight: bold; }
+      @media (max-height: 420px) { .boot-card { padding: 12px; } .boot-seal { display: none; } }
     </style>
   </head>
   <body>
@@ -115,6 +120,11 @@
         <div class="boot-meta">
           <span id="boot-detail">正在引动天地灵气…</span>
           <span id="boot-pct">8%</span>
+        </div>
+        <div id="boot-actions" hidden>
+          <div>请联网重试。暂时进入后，恢复联网会自动补图。</div>
+          <button type="button" id="boot-retry">重新加载缺图</button>
+          <button type="button" id="boot-continue">暂时进入</button>
         </div>
       </div>
     </div>

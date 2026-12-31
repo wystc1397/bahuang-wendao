@@ -10,6 +10,7 @@ import { defineConfig, Plugin } from 'vite';
 function pwaAutoPrecachePlugin(): Plugin {
   let outDir = 'dist';
   let builtAssetFiles: string[] = [];
+  const artIntegrity: Record<string, string> = {};
 
   return {
     name: 'bahuang-pwa-precache',
@@ -18,6 +19,11 @@ function pwaAutoPrecachePlugin(): Plugin {
       outDir = config.build.outDir;
     },
     generateBundle(_options, bundle) {
+      for (const file of Object.values(bundle)) {
+        if (file.type === 'asset' && file.fileName.endsWith('.webp')) {
+          artIntegrity['./' + file.fileName] = 'sha256-' + createHash('sha256').update(file.source).digest('base64');
+        }
+      }
       builtAssetFiles = Object.keys(bundle)
         .filter((file) => !file.endsWith('.map'))
         .map((file) => `./${file.replace(/^\.\//, '')}`);
@@ -52,6 +58,7 @@ function pwaAutoPrecachePlugin(): Plugin {
         /const PRECACHE_URLS = [\s\S]*?\[[\s\S]*?\];/,
         `const PRECACHE_URLS = ${JSON.stringify(precacheList, null, 2)};`
       );
+      swCode = swCode.replace('/*__ART_INTEGRITY__*/ {}', JSON.stringify(artIntegrity));
       writeFileSync(swPath, swCode, 'utf-8');
     },
   };

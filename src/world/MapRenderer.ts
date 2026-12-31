@@ -3,7 +3,7 @@ import { landmark, drawActor } from '../art/Actors';
 import { lairs, paintNode } from '../art/Atlas';
 import { drawHeroSprite } from '../art/Sprites';
 import { MapNode, SaveData } from '../types/game';
-import { REGIONS, WORLD_HEIGHT, WORLD_WIDTH } from './MapGenerator';
+import { WORLD_HEIGHT, WORLD_WIDTH } from './MapGenerator';
 
 const WORLD_W = WORLD_WIDTH;
 const WORLD_H = WORLD_HEIGHT;
@@ -52,10 +52,11 @@ export class WorldMapView {
     this.loop();
   }
 
-  public updateSave(save: SaveData): void {
+  public updateSave(save: SaveData, instant = false): void {
     const from = this.save.mapNodes.find(n => n.id === this.location);
     const to = save.mapNodes.find(n => n.id === save.currentNodeId);
-    if (from && to && from.id !== to.id) {
+    if (instant) this.flight = undefined;
+    else if (from && to && from.id !== to.id) {
       const duration = Math.min(1.15, 0.35 + Math.hypot(to.x - from.x, to.y - from.y) / 1100);
       this.flight = { from, to, start: this.time, duration };
     }
@@ -326,50 +327,6 @@ export class WorldMapView {
       ctx.stroke();
       ctx.restore();
     }
-    ctx.restore();
-
-    // 右上角下方常驻水墨缩略小地图
-    const mw = w < 950 ? 114 : 154;
-    const mh = w < 950 ? 40 : 54;
-    const mx = w - mw - 12;
-    const my = w < 950 ? 80 : 66;
-    ctx.save();
-    ctx.fillStyle = 'rgba(248, 243, 232, 0.9)';
-    ctx.fillRect(mx, my, mw, mh);
-    ctx.strokeStyle = 'rgba(31, 29, 26, 0.72)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(mx, my, mw, mh);
-
-    // 九州分割淡线
-    ctx.strokeStyle = 'rgba(31, 29, 26, 0.16)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let i = 1; i < REGIONS.length; i++) {
-      const frac = i / REGIONS.length;
-      ctx.moveTo(mx + mw * frac, my);
-      ctx.lineTo(mx + mw * frac, my + mh);
-    }
-    ctx.stroke();
-
-    // 节点点位
-    for (const node of nodes) {
-      const nx = mx + (node.x / WORLD_W) * mw;
-      const ny = my + (node.y / WORLD_H) * mh;
-      const isCur = node.id === this.save.currentNodeId;
-      ctx.beginPath();
-      ctx.arc(nx, ny, isCur ? 3.5 : 2.1, 0, Math.PI * 2);
-      ctx.fillStyle = isCur ? '#b83b2a' : (NODE_COLORS[node.type]?.bg || '#5a554c');
-      ctx.fill();
-    }
-
-    // 当前视口框
-    const vx = mx + Math.max(0, this.camX / WORLD_W) * mw;
-    const vy = my + Math.max(0, this.camY / WORLD_H) * mh;
-    const vwBox = Math.min(mw, (w / WORLD_W) * mw);
-    const vhBox = Math.min(mh, (h / WORLD_H) * mh);
-    ctx.strokeStyle = 'rgba(184, 59, 42, 0.85)';
-    ctx.lineWidth = 1.2;
-    ctx.strokeRect(vx, vy, vwBox, vhBox);
     ctx.restore();
   }
 }

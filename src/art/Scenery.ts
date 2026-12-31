@@ -1,18 +1,14 @@
+import { artImage } from './Preloader';
 import { ORIGINAL_REGIONS, REGION_WIDTH } from '../world/MapGenerator';
-function load(url: URL) {
-  const image = new Image();
-  image.src = url.href;
-  return image;
-}
 
-const west = load(new URL('./scenes/west.webp', import.meta.url));
-const east = load(new URL('./scenes/east.webp', import.meta.url));
-const coast = load(new URL('./scenes/coast.webp', import.meta.url));
-const glacier = load(new URL('./scenes/glacier.webp', import.meta.url));
+const west = artImage('./scenes/west.webp');
+const east = artImage('./scenes/east.webp');
+const coast = artImage('./scenes/coast.webp');
+const glacier = artImage('./scenes/glacier.webp');
 const courts = {
-  court: load(new URL('./scenes/court.webp', import.meta.url)),
-  woods: load(new URL('./scenes/woods.webp', import.meta.url)),
-  abyss: load(new URL('./scenes/abyss.webp', import.meta.url)),
+  court: artImage('./scenes/court.webp'),
+  woods: artImage('./scenes/woods.webp'),
+  abyss: artImage('./scenes/abyss.webp'),
 };
 
 export function paintWorld(ctx: CanvasRenderingContext2D, width: number, height: number, time: number) {

@@ -1,21 +1,16 @@
+import { artImage } from './Preloader';
 import { robeIndex, setArt, gearArt } from './Atlas';
 import type { Motion } from './Actors';
 import type { EquipItem, EquipSetId, EquipSlot, SaveData } from '../types/game';
 
 export type Gear = NonNullable<SaveData['equippedGear']>;
 
-function load(url: URL) {
-  const img = new Image();
-  img.src = url.href;
-  return img;
-}
-const plain = load(new URL('./initiate.webp', import.meta.url));
-const robes = load(new URL('./vestments.webp', import.meta.url));
-const crowns = load(new URL('./crowns.webp', import.meta.url));
-const boots = load(new URL('./boots.webp', import.meta.url));
-const weapons = load(new URL('./weapons.webp', import.meta.url));
+const plain = artImage('./initiate.webp');
+const robes = artImage('./vestments.webp');
+const crowns = artImage('./crowns.webp');
+const boots = artImage('./boots.webp');
+const weapons = artImage('./weapons.webp');
 const images = [plain, robes, crowns, boots, weapons];
-const ready = Promise.allSettled(images.map(img => img.decode()));
 
 const byQuality = { white: 0, blue: 4, yellow: 5, orange: 1, primal: 2, set: 3 };
 const jewels = ['#58ffcf', '#ff9a27', '#ff294f', '#d471ff', '#6eefff', '#ffdb55'];
@@ -172,5 +167,7 @@ export function paintPortrait(canvas: HTMLCanvasElement, gear: Gear, preview?: E
     ctx.restore();
   };
   paint();
-  if (images.some(img => !img.complete)) void ready.then(paint);
+  if (images.some(img => !img.naturalWidth)) {
+    window.addEventListener('art-restored', paint, { once: true });
+  }
 }

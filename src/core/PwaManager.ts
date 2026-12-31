@@ -76,7 +76,15 @@ class PwaManagerImpl {
     });
 
     if ('serviceWorker' in navigator) {
+      let controlled = Boolean(navigator.serviceWorker.controller);
       navigator.serviceWorker.addEventListener('controllerchange', () => {
+        // First installation must not restart a game already opened by the player.
+        if (!controlled) {
+          controlled = true;
+          this.offlineReady = true;
+          this.emit();
+          return;
+        }
         if (this.reloading) return;
         this.reloading = true;
         window.location.reload();

@@ -1,3 +1,4 @@
+import { artImage } from './Preloader';
 import { frontierSprites, wildSprites } from '../data/frontier';
 import type { ElementSchool, EquipSetId, EquipSlot, GemColor, MapNode } from '../types/game';
 
@@ -46,9 +47,7 @@ export const gearArt = (slot: EquipSlot, size = 36) => tile('items', slots[slot]
 export const gemArt = (color: GemColor, size = 22) => tile('items', gems[color], size);
 export const setArt = (id: EquipSetId, size = 52) => tile('items', sets[id], size);
 
-const images = { beasts: new Image(), sects: new Image() };
-images.beasts.src = new URL('./beasts.webp', import.meta.url).href;
-images.sects.src = new URL('./sects.webp', import.meta.url).href;
+const images = { beasts: artImage('./beasts.webp'), sects: artImage('./sects.webp') };
 
 // Clip to the caller's circular path. Keep the original drawing if the tile isn't available.
 function paintTile(ctx: CanvasRenderingContext2D, key: keyof typeof images, i: number,

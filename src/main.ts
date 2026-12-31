@@ -26,7 +26,7 @@ import { ADVENTURE_EVENTS } from './data/events';
 import { MATERIALS, RARITY_LABEL, REALMS } from './data/realms';
 import { rollInnateTraits } from './data/traits';
 import { SECT_RANK_INFO, SECTS } from './data/worldSocial';
-import { DifficultyLevel, ElementSchool, InnateTrait, MapNode, NpcEntity, SaveData } from './types/game';
+import { ElementSchool, InnateTrait, MapNode, NpcEntity, SaveData } from './types/game';
 import {
   openAdventureModal,
   openAlchemyModal,
@@ -251,7 +251,7 @@ function renderTitleScreen(): void {
 }
 
 // ==========================================
-// 2. 三州水墨大地图界面
+// 2. 九州水墨大地图界面
 // ==========================================
 function renderWorldScreen(): void {
   if (!currentSave) return renderTitleScreen();
@@ -269,7 +269,9 @@ function renderWorldScreen(): void {
         </div>
         <div class="hud-group">
           <div class="hud-card" id="world-time-hud" style="text-align:right;"></div>
-          <button class="ink-btn" id="btn-difficulty" title="点击切换暗黑苦难难度（提升怪海密度与神装掉率）">难度：凡尘</button>
+          <select class="ink-btn" id="btn-difficulty" aria-label="战斗难度">
+            ${DIFFICULTY_TIERS.map(tier => `<option value="${tier.level}">难度 · ${tier.name}</option>`).join('')}
+          </select>
           <button class="ink-btn jade" id="btn-global-map">全局地图</button>
           <button class="ink-btn" id="btn-settings">纪事/存档</button>
         </div>
@@ -365,13 +367,11 @@ function renderWorldScreen(): void {
       btBtn.style.boxShadow = canBt ? '0 0 12px rgba(184,59,42,0.65)' : '';
     }
 
-    const diffBtn = document.getElementById('btn-difficulty') as HTMLButtonElement;
-    if (diffBtn) {
-      const dCfg = DIFFICULTY_TIERS[s.difficulty || 0] || DIFFICULTY_TIERS[0];
-      diffBtn.textContent = `难度：${dCfg.name}${dCfg.mfBonus > 0 ? ` (+${dCfg.mfBonus}%MF)` : ''}`;
-      diffBtn.style.borderColor = dCfg.color;
-      diffBtn.style.color = dCfg.color;
-    }
+    const difficulty = document.querySelector<HTMLSelectElement>('#btn-difficulty')!;
+    const tier = DIFFICULTY_TIERS[s.difficulty ?? 0] ?? DIFFICULTY_TIERS[0];
+    difficulty.value = String(tier.level);
+    difficulty.style.borderColor = difficulty.style.color = tier.color;
+    difficulty.title = tier.desc;
 
     const insp = document.getElementById('node-inspector');
     if (insp && selectedNode) {
@@ -595,13 +595,13 @@ function renderWorldScreen(): void {
     openEquipmentModal(save, refreshWorldHud);
   });
 
-  document.getElementById('btn-difficulty')?.addEventListener('click', () => {
+  document.querySelector<HTMLSelectElement>('#btn-difficulty')!.addEventListener('change', function () {
+    const tier = DIFFICULTY_TIERS[Number(this.value)];
+    if (!tier) return;
     AudioEngine.playClick();
-    const next = (((save.difficulty || 0) + 1) % DIFFICULTY_TIERS.length) as DifficultyLevel;
-    save.difficulty = next;
+    save.difficulty = tier.level;
     SaveManager.save(save);
-    const dCfg = DIFFICULTY_TIERS[next];
-    showToast(`已切换至【${dCfg.name} · ${dCfg.tag}】：${dCfg.desc}`, 3400);
+    showToast(`已切换至【${tier.name} · ${tier.tag}】 ${tier.desc}`, 3400);
     refreshWorldHud();
   });
 
@@ -678,9 +678,15 @@ function renderWorldScreen(): void {
   });
   document.getElementById('btn-global-map')?.addEventListener('click', () => {
     AudioEngine.playClick();
-    openGlobalMapModal(save, (node, travelNow) => {
+    openGlobalMapModal(save, (node, action) => {
       selectedNode = node;
-      if (travelNow && node.id !== save.currentNodeId) {
+      if (action === 'teleport' && node.id !== save.currentNodeId) {
+        save.currentNodeId = node.id;
+        mapView?.updateSave(save, true);
+        mapView?.focusNode(node.id);
+        SaveManager.save(save);
+        showToast(`已传送至【${node.name}】`);
+      } else if (action === 'travel' && node.id !== save.currentNodeId) {
         const curNode = save.mapNodes.find((n) => n.id === save.currentNodeId) || save.mapNodes[0];
         const dist = Math.hypot(node.x - curNode.x, node.y - curNode.y);
         const travelDays = Math.max(1, Math.min(15, Math.round(dist / 130)));

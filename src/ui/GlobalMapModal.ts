@@ -16,19 +16,32 @@ const TYPE_META: Record<MapNodeType, { label: string; color: string; icon: strin
   mountain: { label: '山岳', color: '#5a554c', icon: '山' },
 };
 
+type MapAction = 'focus' | 'travel' | 'teleport';
+
 export function openGlobalMapModal(
   save: SaveData,
-  onSelectAndFocus: (node: MapNode, travelNow: boolean) => void
+  onSelectAndFocus: (node: MapNode, action: MapAction) => void
 ): void {
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = `
-    <div class="modal-panel" style="max-width:820px;">
+    <div class="modal-panel global-map" style="max-width:820px;">
       <div class="modal-header">
         <h2>九州山河图 · ${save.mapNodes.length} 处地标</h2>
         <button class="ink-btn ghost" data-close>关闭</button>
       </div>
       <div class="modal-body"></div>
+      <div class="map-actions">
+        <select data-destination aria-label="传送目的地">
+          ${REGIONS.map((name, i) => `<optgroup label="${name}">
+            ${save.mapNodes.filter(n => regionOf(n) === i).map(n =>
+              `<option value="${n.id}">${name} · ${n.name}</option>`).join('')}
+          </optgroup>`).join('')}
+        </select>
+        <button class="ink-btn" data-gfocus>地图聚焦</button>
+        <button class="ink-btn" data-gtravel></button>
+        <button class="ink-btn primary" data-teleport>立即传送</button>
+      </div>
     </div>
   `;
   const close = () => {
@@ -42,6 +55,9 @@ export function openGlobalMapModal(
   document.body.appendChild(backdrop);
 
   const body = backdrop.querySelector('.modal-body') as HTMLDivElement;
+  const destination = backdrop.querySelector<HTMLSelectElement>('[data-destination]')!;
+  const travel = backdrop.querySelector<HTMLButtonElement>('[data-gtravel]')!;
+  const teleport = backdrop.querySelector<HTMLButtonElement>('[data-teleport]')!;
   let filter: 'all' | MapNodeType = 'all';
   let overview = false;
   let pickedId = save.currentNodeId;
@@ -54,6 +70,11 @@ export function openGlobalMapModal(
     const dist = Math.hypot(picked.x - curNode.x, picked.y - curNode.y);
     const travelDays = Math.max(1, Math.min(15, Math.round(dist / 130)));
     const isHere = picked.id === curNode.id;
+
+    destination.value = picked.id;
+    travel.disabled = teleport.disabled = isHere;
+    travel.textContent = isHere ? '御剑直达' : `御剑直达 · ${travelDays}日`;
+    teleport.textContent = isHere ? '当前所在地' : '立即传送';
 
     const npcCountHere = (save.npcs || []).filter((n) => n.alive && n.nodeId === picked.id).length;
 
@@ -83,7 +104,7 @@ export function openGlobalMapModal(
             title="${n.name}"
           >
             <span>${meta.icon}</span>
-            <em class="gmap-label">${n.name}</em>
+            <em class="gmap-label ${Number(leftPct) > 78 ? 'label-left' : ''}">${n.name}</em>
           </button>
         `;
       })
@@ -120,14 +141,6 @@ export function openGlobalMapModal(
             <span class="tag-pill">${TYPE_META[picked.type]?.label}${npcCountHere > 0 ? ` · ${npcCountHere}位修士` : ''}</span>
           </div>
           <div class="i-desc" style="margin-top:3px;">${picked.desc}</div>
-        </div>
-        <div style="display:flex;gap:8px;">
-          <button class="ink-btn" data-gfocus>地图聚焦</button>
-          ${
-            isHere
-              ? `<button class="ink-btn jade" disabled>当前所在地</button>`
-              : `<button class="ink-btn primary" data-gtravel>御剑直达 (${travelDays}日)</button>`
-          }
         </div>
       </div>
     `;
@@ -171,19 +184,26 @@ export function openGlobalMapModal(
         render();
       });
     });
-
-    body.querySelector('[data-gfocus]')?.addEventListener('click', () => {
-      AudioEngine.playClick();
-      backdrop.remove();
-      onSelectAndFocus(picked, false);
-    });
-
-    body.querySelector('[data-gtravel]')?.addEventListener('click', () => {
-      AudioEngine.playDash();
-      backdrop.remove();
-      onSelectAndFocus(picked, true);
-    });
   };
 
+  destination.onchange = () => {
+    pickedId = destination.value;
+    filter = 'all';
+    overview = false;
+    render();
+    body.scrollTop = 0;
+  };
+
+  function select(action: MapAction) {
+    const node = save.mapNodes.find(n => n.id === pickedId);
+    if (!node) return;
+    if (action === 'focus') AudioEngine.playClick();
+    else AudioEngine.playDash();
+    backdrop.remove();
+    onSelectAndFocus(node, action);
+  }
+  backdrop.querySelector<HTMLButtonElement>('[data-gfocus]')!.onclick = () => select('focus');
+  travel.onclick = () => select('travel');
+  teleport.onclick = () => select('teleport');
   render();
 }

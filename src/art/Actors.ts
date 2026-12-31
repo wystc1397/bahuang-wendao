@@ -1,3 +1,4 @@
+import { artImage } from './Preloader';
 import { frontierSprites, wildSprites } from '../data/frontier';
 import { drawOutfit, type Gear } from './Outfit';
 import { beasts, schools } from './Atlas';
@@ -11,25 +12,23 @@ export interface Cultivator {
 export type Actor = Cultivator | string;
 export const DEATH_TIME = 0.64;
 
-function sheet(src: URL, columns: number, rows: number) {
-  const image = new Image();
-  image.src = src.href;
-  return { image, columns, rows };
+function sheet(path: string, columns: number, rows: number) {
+  return { image: artImage(path), columns, rows };
 }
 
-const men = sheet(new URL('./actors/men.webp', import.meta.url), 6, 4);
-const women = sheet(new URL('./actors/women.webp', import.meta.url), 6, 4);
-const run = sheet(new URL('./actors/run.webp', import.meta.url), 6, 4);
-const stride = sheet(new URL('./actors/stride.webp', import.meta.url), 6, 4);
-const wild = sheet(new URL('./wild.webp', import.meta.url), 4, 16);
-const frontier = sheet(new URL('./frontier.webp', import.meta.url), 3, 4);
-const mobs = sheet(new URL('./actors/mobs.webp', import.meta.url), 3, 3);
-const leap = sheet(new URL('./actors/leap.webp', import.meta.url), 3, 3);
-const prowl = sheet(new URL('./actors/prowl.webp', import.meta.url), 3, 3);
-const march = sheet(new URL('./actors/march.webp', import.meta.url), 5, 4);
-const lords = sheet(new URL('./actors/lords.webp', import.meta.url), 5, 4);
-const assault = sheet(new URL('./actors/assault.webp', import.meta.url), 5, 4);
-const places = sheet(new URL('./actors/places.webp', import.meta.url), 3, 3);
+const men = sheet('./actors/men.webp', 6, 4);
+const women = sheet('./actors/women.webp', 6, 4);
+const run = sheet('./actors/run.webp', 6, 4);
+const stride = sheet('./actors/stride.webp', 6, 4);
+const wild = sheet('./wild.webp', 4, 16);
+const frontier = sheet('./frontier.webp', 3, 4);
+const mobs = sheet('./actors/mobs.webp', 3, 3);
+const leap = sheet('./actors/leap.webp', 3, 3);
+const prowl = sheet('./actors/prowl.webp', 3, 3);
+const march = sheet('./actors/march.webp', 5, 4);
+const lords = sheet('./actors/lords.webp', 5, 4);
+const assault = sheet('./actors/assault.webp', 5, 4);
+const places = sheet('./actors/places.webp', 3, 3);
 
 // All cells are aligned at the feet. The contact point stays fixed across poses.
 function frame(ctx: CanvasRenderingContext2D, atlas: typeof men, index: number, height: number) {

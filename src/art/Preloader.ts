@@ -14,84 +14,115 @@ const STAGE_TIPS = [
   '仙途将启，静候片刻…',
 ];
 
-function loadSingleImage(url: string, timeoutMs = 10000): Promise<void> {
-  return new Promise((resolve) => {
-    const img = new Image();
+// Canvas renderers keep these same objects through failed loads and repairs.
+const assets = Object.entries(ART_GLOB).map(([path, url]) => ({
+  path, url, image: new Image(), ready: false,
+}));
+type Asset = typeof assets[number];
+
+export function artImage(path: string): HTMLImageElement {
+  const asset = assets.find(a => a.path === path);
+  if (!asset) throw new Error(`Unknown artwork: ${path}`);
+  return asset.image;
+}
+
+function loadImage(asset: Asset, retry: boolean): Promise<boolean> {
+  const { image, url, path } = asset;
+  const source = new URL(url, document.baseURI);
+  // A distinct request bypasses a broken entry in both old and new workers.
+  if (retry) source.searchParams.set('art-retry', String(Date.now()));
+  return new Promise(resolve => {
     let settled = false;
-    const done = () => {
+    const finish = (ok: boolean) => {
       if (settled) return;
       settled = true;
-      window.clearTimeout(timer);
-      resolve();
-    };
-    const timer = window.setTimeout(done, timeoutMs);
-    img.onload = () => {
-      if (typeof img.decode === 'function') {
-        img.decode().then(done, done);
-      } else {
-        done();
+      clearTimeout(timer);
+      image.onload = image.onerror = null;
+      asset.ready = ok && image.naturalWidth > 0;
+      if (asset.ready && retry) {
+        const name = path.split('/').pop()!.replace('.webp', '');
+        document.documentElement.style.setProperty('--art-' + name, `url("${source.href}")`);
       }
+      resolve(asset.ready);
     };
-    img.onerror = done;
-    img.src = url;
+    const timer = window.setTimeout(() => {
+      finish(false);
+      image.removeAttribute('src');
+    }, 12000);
+    image.onerror = () => finish(false);
+    image.onload = () => {
+      if (image.decode) image.decode().then(() => finish(true), () => finish(false));
+      else finish(true);
+    };
+    image.src = source.href;
   });
 }
 
-export async function preloadGameAssets(onReadyToRender?: () => void): Promise<void> {
-  const urls = Array.from(new Set(Object.values(ART_GLOB).filter(Boolean)));
-  const loader = document.getElementById('boot-loader');
-  const bar = document.getElementById('boot-bar');
-  const pctEl = document.getElementById('boot-pct');
-  const detailEl = document.getElementById('boot-detail');
+export async function preloadGameAssets(onReadyToRender: () => void) {
+  const loader = document.getElementById('boot-loader')!;
+  const detail = document.getElementById('boot-detail')!;
+  const actions = document.getElementById('boot-actions')!;
+  const total = assets.length;
+  const missing = () => assets.filter(a => !a.ready);
+  let entered = false;
+  let loading = false;
 
-  const total = urls.length;
-  let loaded = 0;
-
-  const updateUi = (percent: number, detail: string) => {
-    const clamped = Math.max(8, Math.min(100, Math.round(percent)));
-    if (bar) bar.style.width = `${clamped}%`;
-    if (pctEl) pctEl.textContent = `${clamped}%`;
-    if (detailEl) detailEl.textContent = detail;
-  };
-
-  if (total === 0) {
-    updateUi(100, '画卷就绪');
-    onReadyToRender?.();
-    if (loader) {
-      loader.classList.add('fade-out');
-      window.setTimeout(() => loader.remove(), 460);
-    }
-    return;
+  function progress(message?: string) {
+    const loaded = total - missing().length;
+    const ratio = total ? loaded / total : 1;
+    const percent = Math.round(8 + ratio * 92);
+    document.getElementById('boot-bar')!.style.width = percent + '%';
+    document.getElementById('boot-pct')!.textContent = percent + '%';
+    const tip = STAGE_TIPS[Math.min(STAGE_TIPS.length - 1, Math.floor(ratio * STAGE_TIPS.length))];
+    detail.textContent = `${message || tip} (${loaded}/${total})`;
   }
 
-  updateUi(12, `${STAGE_TIPS[0]} (0/${total})`);
-
-  // 控制并发数为 6，避免移动端 Safari 并发连接阻塞
-  const concurrency = 6;
-  let cursor = 0;
-
-  const worker = async () => {
-    while (cursor < total) {
-      const idx = cursor++;
-      await loadSingleImage(urls[idx]);
-      loaded++;
-      const ratio = loaded / total;
-      const pct = 12 + ratio * 88;
-      const tip = STAGE_TIPS[Math.min(STAGE_TIPS.length - 1, Math.floor(ratio * STAGE_TIPS.length))];
-      updateUi(pct, `${tip} (${loaded}/${total})`);
-    }
-  };
-
-  await Promise.all(Array.from({ length: Math.min(concurrency, total) }, () => worker()));
-
-  updateUi(100, `画卷就绪 (${total}/${total})`);
-  onReadyToRender?.();
-
-  if (loader) {
-    // 稍作停顿让玩家看到 100%，再淡出进入标题界面
-    window.setTimeout(() => {
-      loader.classList.add('fade-out');
-      window.setTimeout(() => loader.remove(), 460);
-    }, 160);
+  function enter() {
+    if (entered) return;
+    entered = true;
+    onReadyToRender();
+    loader.classList.add('fade-out');
+    window.setTimeout(() => loader.remove(), 460);
   }
+
+  async function batch(retry: boolean) {
+    const queue = missing();
+    async function worker() {
+      for (let asset = queue.shift(); asset; asset = queue.shift()) {
+        await loadImage(asset, retry);
+        if (!entered) progress(retry ? '正在修复缺失图集…' : undefined);
+      }
+    }
+    await Promise.all(Array.from({ length: 4 }, worker));
+  }
+
+  async function run(first = false) {
+    if (loading) return;
+    loading = true;
+    actions.hidden = true;
+    if (!entered) progress(first ? undefined : '正在修复缺失图集…');
+    if (first) await batch(false);
+    if (missing().length && (!first || navigator.onLine)) await batch(true);
+    loading = false;
+    const failed = missing();
+    if (!failed.length) {
+      window.removeEventListener('online', retry);
+      if (entered) window.dispatchEvent(new Event('art-restored'));
+      else {
+        progress('画卷就绪');
+        enter();
+      }
+    } else {
+      console.warn('未加载的游戏图集', failed.map(a => a.path));
+      if (!entered) {
+        progress(`${failed.length} 张图集加载失败`);
+        actions.hidden = false;
+      }
+      window.addEventListener('online', retry);
+    }
+  }
+  function retry() { void run(); }
+  document.getElementById('boot-retry')!.onclick = retry;
+  document.getElementById('boot-continue')!.onclick = enter;
+  await run(true);
 }

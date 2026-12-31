@@ -1,8 +1,8 @@
+import { artImage } from './Preloader';
 import { schools } from './Atlas';
 import type { ElementSchool } from '../types/game';
 
-const atlas = new Image();
-atlas.src = new URL('./spells.webp', import.meta.url).href;
+const atlas = artImage('./spells.webp');
 const colors: Record<ElementSchool, string> = {
   sword: '#16786d', blade: '#b8202b', spear: '#c38110', fist: '#dc7319',
   palm: '#d9971c', finger: '#d43786', fire: '#ec5219', water: '#288bd2',
