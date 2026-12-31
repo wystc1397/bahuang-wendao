@@ -1443,3 +1443,9 @@ body,
   .global-map .region-picker small { display: none; }
   .global-map .tab-btn { padding: 5px 7px; }
 }
+
+.art-storage { display: grid; grid-template-columns: 1fr; font-size: 12px; }
+.storage-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; }
+.art-storage .ink-btn { font-size: 12px; padding: 5px 10px; }
+.art-storage [hidden], [data-art-report]:empty { display: none; }
+[data-art-report] { border-top: 1px dashed var(--ink-faint); padding-top: 6px; }

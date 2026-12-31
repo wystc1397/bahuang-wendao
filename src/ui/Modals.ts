@@ -1,4 +1,4 @@
-import { refreshArtStatus } from '../art/Preloader';
+import { initArtStatus } from '../art/Preloader';
 import { syncFrontiers } from '../world/MapGenerator';
 import { playAscension } from './Ascension';
 import { portrait, skillArt, materialArt } from '../art/Atlas';
@@ -1026,7 +1026,6 @@ export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onI
           <span>${PwaManager.isStandalone ? '独立桌面 App 模式' : '浏览器模式'}</span> ·
           <span style="color:${PwaManager.isOnline ? 'var(--jade)' : 'var(--vermilion)'};">${PwaManager.isOnline ? '在线' : '离线运行中'}</span>
           ${PwaManager.offlineReady ? ' · <span style="color:var(--jade);">程序已缓存</span>' : ''}
-          <div data-art-cache role="status">正在检查美术资源…</div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${
@@ -1041,13 +1040,24 @@ export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onI
           }</button>
         </div>
       </div>
+      <div class="pwa-status-card art-storage">
+        <div class="storage-row">
+          <strong data-art-cache>正在统计美术资源…</strong>
+          <button class="ink-btn jade" data-art-check disabled>检查并修复</button>
+        </div>
+        <div class="storage-row">
+          <span>持久化存储 · <span data-persist-status>正在查询…</span></span>
+          <button class="ink-btn" data-persist disabled>申请持久化</button>
+        </div>
+        <div data-art-report role="status"></div>
+      </div>
       <h4 style="margin:0 0 6px;">近期修行纪事</h4>
       <div style="max-height:200px;overflow-y:auto;background:rgba(255,255,255,0.5);padding:8px;border:1px solid var(--ink-faint);border-radius:4px;">
         ${logsHtml}
       </div>
     `;
 
-    void refreshArtStatus();
+    initArtStatus(body);
     body.querySelector('[data-bgm]')?.addEventListener('click', () => {
       AudioEngine.toggleBgm();
       render();

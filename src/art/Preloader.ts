@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { artwork, cachedCount } from './ArtCache';
+import { artwork, artUsage } from './ArtCache';
 // 自动收集 src/art 下所有 WebP 美术图集，在进入标题界面前展示真实加载进度
 const ART_GLOB = import.meta.glob('./**/*.webp', {
   eager: true,
@@ -36,35 +36,109 @@ const cssName = (path: string) => '--art-' + path.split('/').pop()!.replace('.we
 for (const { path } of assets) document.documentElement.style.setProperty(cssName(path), 'none');
 
 let loading = false;
-export async function refreshArtStatus() {
-  const el = document.querySelector<HTMLElement>('[data-art-cache]');
-  if (!el) return;
-  const count = await cachedCount(assets.map(a => a.url));
-  const total = assets.length;
-  el.textContent = count === null ? '美术资源 · 本地缓存不可用'
-    : `美术资源已缓存 ${count}/${total} · ${count === total ? '图集齐全' :
-      loading ? '正在补图' : navigator.onLine ? '缓存未完成' : '等待联网'}`;
-  el.style.color = count === total ? 'var(--jade)' : 'var(--ink)';
+let checking = false;
+let report = '';
+let refreshTimer = 0;
+let revision = 0;
+
+function showReport() {
+  const status = document.querySelector<HTMLElement>('[data-art-report]');
+  if (status) status.textContent = report;
 }
 
-async function loadImage(asset: Asset, retry: boolean) {
+async function refreshArtStatus() {
+  const el = document.querySelector<HTMLElement>('[data-art-cache]');
+  const button = document.querySelector<HTMLButtonElement>('[data-art-check]');
+  if (!el || !button) return;
+  const id = ++revision;
+  button.disabled = true;
+  button.textContent = checking ? '正在检查…' : loading ? '正在加载…' : '检查并修复';
+  showReport();
+  const usage = await artUsage(assets.map(a => a.url));
+  if (id !== revision) return;
+  el.textContent = usage ? `美术资源已缓存 ${usage.count}/${assets.length} · 本地占用 ${(usage.bytes / 1048576).toFixed(2)} MiB`
+    : '美术资源 · 本地缓存不可用';
+  button.disabled = !usage || loading || checking;
+  button.onclick = checkArt;
+}
+
+async function checkArt() {
+  if (loading || checking) return;
+  checking = true;
+  let repaired = 0, failed = 0, done = 0;
+  report = '正在校验本地图集…';
+  void refreshArtStatus();
+  try {
+    for (const asset of assets) {
+      report = `正在检查 ${done + 1}/${assets.length} · 已修复 ${repaired} 张`;
+      showReport();
+      const result = await loadImage(asset, false, true);
+      if (!result) failed++;
+      else if (result.repaired) repaired++;
+      done++;
+    }
+    report = failed ? `已修复 ${repaired} 张，仍有 ${failed} 张异常。${navigator.onLine ? '请检查网络和可用空间后重试。' : '请联网后重试。'}`
+      : repaired ? `已修复 ${repaired} 张，全部图集校验通过。` : `全部 ${done} 张图集校验通过。`;
+    if (assets.every(a => a.ready)) window.dispatchEvent(new Event('art-restored'));
+  } finally {
+    checking = false;
+    void refreshArtStatus();
+  }
+}
+
+export function initArtStatus(body: HTMLElement) {
+  void refreshArtStatus();
+  const state = body.querySelector<HTMLElement>('[data-persist-status]')!;
+  const button = body.querySelector<HTMLButtonElement>('[data-persist]')!;
+  async function update(request: boolean) {
+    button.disabled = true;
+    const storage = navigator.storage;
+    if (!storage?.persisted) {
+      state.textContent = '当前浏览器不支持查询';
+      button.hidden = true;
+      return;
+    }
+    try {
+      const granted = request ? await storage.persist() : await storage.persisted();
+      state.textContent = granted ? '已授权' : request ? '未获授权，仍可正常缓存' : '未授权';
+      button.hidden = granted || !storage.persist;
+      if (!granted && !storage.persist) state.textContent = '当前浏览器不支持申请';
+    } catch {
+      state.textContent = request ? '申请失败，请稍后重试' : '暂时无法查询';
+      button.hidden = !storage.persist;
+    } finally {
+      button.disabled = false;
+    }
+  }
+  button.onclick = () => void update(true);
+  void update(false);
+}
+
+async function loadImage(asset: Asset, retry: boolean, checkingCache = false) {
   const { image, url, path } = asset;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 180000);
   let src = '';
   try {
-    const blob = await artwork(new URL(url, document.baseURI), path, retry, controller.signal);
+    const result = await artwork(new URL(url, document.baseURI), path, retry, controller.signal, checkingCache);
+    if (asset.ready) return result;
+    const { blob } = result;
     src = URL.createObjectURL(blob);
     image.src = src;
     await image.decode();
     asset.ready = image.naturalWidth > 0;
     if (asset.ready) document.documentElement.style.setProperty(cssName(path), `url("${src}")`);
+    if (asset.ready) return result;
   } catch {
-    asset.ready = false;
+    // A failed cache repair must not invalidate a working on-screen image.
+    return undefined;
   } finally {
     if (!asset.ready && src) URL.revokeObjectURL(src);
     clearTimeout(timer);
-    void refreshArtStatus();
+    if (!checkingCache && document.querySelector('[data-art-cache]')) {
+      clearTimeout(refreshTimer);
+      refreshTimer = window.setTimeout(refreshArtStatus, 350);
+    }
   }
 }
 
@@ -77,7 +151,6 @@ export async function preloadGameAssets(onReadyToRender: () => void) {
   const total = assets.length;
   const missing = () => assets.filter(a => !a.ready);
   let entered = false;
-
 
   function progress(message?: string) {
     const loaded = total - missing().length;
@@ -109,8 +182,10 @@ export async function preloadGameAssets(onReadyToRender: () => void) {
   }
 
   async function run(first = false) {
-    if (loading) return;
+    if (loading || checking) return;
     loading = true;
+    report = '';
+    void refreshArtStatus();
     actions.hidden = true;
     if (!entered) progress(first ? undefined : '正在修复缺失图集…');
     const slow = window.setTimeout(() => {

@@ -7,39 +7,51 @@ const open = async () => {
   catch { return null; }
 };
 
-export async function artwork(url: URL, path: string, retry: boolean, signal: AbortSignal) {
+export async function artwork(url: URL, path: string, retry: boolean, signal: AbortSignal, checking = false) {
   const key = url.href;
   const integrity = import.meta.env.PROD ? __ART_HASHES__[path] : undefined;
   const load = async () => {
     const cache = await open();
+    if (checking && !cache) throw new Error('无法打开图集缓存');
     if (cache && !retry) {
       const cached = await cache.match(key).catch(() => undefined);
       if (cached) {
         const blob = await cached.blob();
         const hash = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-        if ('sha256-' + btoa(String.fromCharCode(...new Uint8Array(hash))) === integrity) return blob;
+        if ('sha256-' + btoa(String.fromCharCode(...new Uint8Array(hash))) === integrity) return { blob, repaired: false };
         await cache.delete(key).catch(() => {});
         retry = true;
       }
     }
-    if (retry) url.searchParams.set('art-retry', String(Date.now()));
-    const response = await fetch(url, { integrity, signal, cache: retry ? 'no-store' : 'default' });
+    if (checking && !navigator.onLine) throw new Error('离线缺图');
+    if (retry || checking) url.searchParams.set('art-retry', String(Date.now()));
+    const response = await fetch(url, { integrity, signal, cache: retry || checking ? 'no-store' : 'default' });
     if (!response.ok) throw new Error(path);
     const blob = await response.blob();
     if (cache && integrity) {
       // Cache failure (private browsing, quota) must not block rendering.
-      await cache.put(key, new Response(blob)).catch(() => {});
+      const saved = cache.put(key, new Response(blob));
+      if (checking) await saved;
+      else await saved.catch(() => {});
     }
-    return blob;
+    return { blob, repaired: true };
   };
   return navigator.locks ? navigator.locks.request(key, { signal }, load) : load();
 }
 
-export async function cachedCount(urls: string[]) {
+// Measure only this game's current WebP bodies. Origin estimates include other sites
+// under the same GitHub Pages host, saves and the application shell.
+export async function artUsage(urls: string[]) {
   const cache = await open();
   if (!cache) return null;
-  const keys = await cache.keys().catch(() => null);
-  if (!keys) return null;
-  const saved = new Set(keys.map(r => r.url));
-  return urls.filter(url => saved.has(new URL(url, document.baseURI).href)).length;
+  try {
+    let count = 0, bytes = 0;
+    for (const url of new Set(urls)) {
+      const entry = await cache.match(new URL(url, document.baseURI));
+      if (!entry) continue;
+      bytes += (await entry.blob()).size;
+      count++;
+    }
+    return { count, bytes };
+  } catch { return null; }
 }
