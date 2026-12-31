@@ -44,7 +44,7 @@ export function migrateSave(save: SaveData): SaveData {
   if (typeof save.daoEssence !== 'number') save.daoEssence = 120;
   if (!save.artifactBag) save.artifactBag = [];
 
-  const fullNodes = generateYongningMap();
+  const fullNodes = generateYongningMap(save.realmIndex);
   const existingMap = new Map(save.mapNodes.map((n) => [n.id, n]));
   save.mapNodes = fullNodes.map((fn) => {
     const old = existingMap.get(fn.id);

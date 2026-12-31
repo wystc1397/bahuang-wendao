@@ -1,6 +1,9 @@
+import { paintWorld } from '../art/Scenery';
+import { landmark, drawActor } from '../art/Actors';
+import { lairs, paintNode } from '../art/Atlas';
 import { drawHeroSprite } from '../art/Sprites';
 import { MapNode, SaveData } from '../types/game';
-import { WORLD_HEIGHT, WORLD_WIDTH } from './MapGenerator';
+import { REGIONS, WORLD_HEIGHT, WORLD_WIDTH } from './MapGenerator';
 
 const WORLD_W = WORLD_WIDTH;
 const WORLD_H = WORLD_HEIGHT;
@@ -32,18 +35,9 @@ export class WorldMapView {
   private time = 0;
   private destroyed = false;
 
-  private mountains = [
-    { x: 180, y: 170, w: 320, h: 120, alpha: 0.14 },
-    { x: 540, y: 150, w: 420, h: 150, alpha: 0.12 },
-    { x: 1020, y: 140, w: 460, h: 170, alpha: 0.15 },
-    { x: 1550, y: 130, w: 480, h: 170, alpha: 0.14 },
-    { x: 2150, y: 150, w: 460, h: 165, alpha: 0.15 },
-    { x: 2720, y: 160, w: 420, h: 160, alpha: 0.16 },
-    { x: 320, y: 810, w: 380, h: 140, alpha: 0.13 },
-    { x: 960, y: 820, w: 480, h: 160, alpha: 0.14 },
-    { x: 1680, y: 830, w: 500, h: 160, alpha: 0.15 },
-    { x: 2450, y: 820, w: 520, h: 170, alpha: 0.16 },
-  ];
+  private lastTime = performance.now();
+  private location: string;
+  private flight?: { from: MapNode; to: MapNode; start: number; duration: number };
 
   constructor(canvas: HTMLCanvasElement, save: SaveData, onSelectNode: (node: MapNode) => void) {
     this.canvas = canvas;
@@ -51,14 +45,21 @@ export class WorldMapView {
     this.save = save;
     this.onSelectNode = onSelectNode;
     this.selectedId = save.currentNodeId;
+    this.location = save.currentNodeId;
 
     this.resize();
-    this.centerOnCurrent();
     this.bindEvents();
     this.loop();
   }
 
   public updateSave(save: SaveData): void {
+    const from = this.save.mapNodes.find(n => n.id === this.location);
+    const to = save.mapNodes.find(n => n.id === save.currentNodeId);
+    if (from && to && from.id !== to.id) {
+      const duration = Math.min(1.15, 0.35 + Math.hypot(to.x - from.x, to.y - from.y) / 1100);
+      this.flight = { from, to, start: this.time, duration };
+    }
+    this.location = save.currentNodeId;
     this.save = save;
   }
 
@@ -94,7 +95,7 @@ export class WorldMapView {
     this.canvas.width = Math.max(1, Math.floor(rect.width * dpr));
     this.canvas.height = Math.max(1, Math.floor(rect.height * dpr));
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    this.clampCamera();
+    this.focusNode(this.selectedId);
   };
 
   private onPointerDown = (e: PointerEvent): void => {
@@ -125,8 +126,10 @@ export class WorldMapView {
       const wx = e.clientX - rect.left + this.camX;
       const wy = e.clientY - rect.top + this.camY;
       for (const node of this.save.mapNodes) {
-        const dist = Math.hypot(wx - node.x, wy - node.y);
-        if (dist <= 34) {
+        const dx = Math.abs(wx - node.x);
+        const dy = wy - node.y;
+        const labelWidth = node.name.length * 13 + 32;
+        if ((dx <= 42 && dy >= -65 && dy < 19) || (dx <= labelWidth / 2 && dy >= 19 && dy <= 42)) {
           this.selectedId = node.id;
           this.onSelectNode(node);
           break;
@@ -155,7 +158,9 @@ export class WorldMapView {
 
   private loop = (): void => {
     if (this.destroyed) return;
-    this.time += 0.016;
+    const now = performance.now();
+    this.time += (now - this.lastTime) / 1000;
+    this.lastTime = now;
     this.render();
     this.animFrame = requestAnimationFrame(this.loop);
   };
@@ -175,67 +180,16 @@ export class WorldMapView {
     ctx.save();
     ctx.translate(-this.camX, -this.camY);
 
-    // 宣纸网格
-    ctx.strokeStyle = 'rgba(31, 29, 26, 0.045)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x <= WORLD_W; x += 80) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, WORLD_H);
-      ctx.stroke();
-    }
-    for (let y = 0; y <= WORLD_H; y += 80) {
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(WORLD_W, y);
-      ctx.stroke();
-    }
-
-    // 贯穿三州的灵河水墨长卷
-    ctx.save();
-    ctx.strokeStyle = 'rgba(46, 139, 125, 0.16)';
-    ctx.lineWidth = 44;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(60, 740);
-    ctx.bezierCurveTo(420, 620, 700, 320, 1180, 520);
-    ctx.bezierCurveTo(1600, 680, 1950, 310, 2380, 480);
-    ctx.bezierCurveTo(2650, 580, 2820, 360, 2980, 420);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(46, 139, 125, 0.25)';
-    ctx.lineWidth = 10;
-    ctx.stroke();
-    ctx.restore();
-
-    // 远山水墨剪影
-    for (const m of this.mountains) {
-      ctx.fillStyle = `rgba(42, 40, 36, ${m.alpha})`;
-      ctx.beginPath();
-      ctx.moveTo(m.x - m.w / 2, m.y + m.h / 2);
-      ctx.quadraticCurveTo(m.x - m.w * 0.15, m.y - m.h * 0.6, m.x, m.y - m.h * 0.35);
-      ctx.quadraticCurveTo(m.x + m.w * 0.2, m.y - m.h * 0.85, m.x + m.w / 2, m.y + m.h / 2);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    // 五州水墨大字水印
-    ctx.save();
-    ctx.font = '700 66px "Songti SC", serif';
-    ctx.fillStyle = 'rgba(31, 29, 26, 0.055)';
-    ctx.fillText('永 宁 州', 320, 260);
-    ctx.fillText('华 封 州', 1240, 260);
-    ctx.fillText('云 陌 州', 2160, 260);
-    ctx.fillText('慕 仙 洲', 3080, 260);
-    ctx.fillText('赤 幽 州', 3980, 260);
-    ctx.restore();
+    paintWorld(ctx, WORLD_W, WORLD_H, this.time);
 
     // 节点古道连线
     ctx.save();
-    ctx.strokeStyle = 'rgba(90, 85, 76, 0.3)';
+    ctx.strokeStyle = 'rgba(76, 49, 28, 0.45)';
     ctx.lineWidth = 2;
-    ctx.setLineDash([6, 6]);
+    ctx.setLineDash([3, 6]);
     const nodes = this.save.mapNodes;
     for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].x < this.camX - 360 || nodes[i].x > this.camX + w + 360) continue;
       for (let j = i + 1; j < nodes.length; j++) {
         const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
         if (d < 360) {
@@ -258,6 +212,8 @@ export class WorldMapView {
 
     // 渲染所有节点
     for (const node of nodes) {
+      if (node.x < this.camX - 85 || node.x > this.camX + w + 85 ||
+          node.y < this.camY - 85 || node.y > this.camY + h + 85) continue;
       const style = NODE_COLORS[node.type] || NODE_COLORS.mountain;
       const isCurrent = node.id === this.save.currentNodeId;
       const isSelected = node.id === this.selectedId;
@@ -271,81 +227,112 @@ export class WorldMapView {
         ctx.stroke();
       }
 
-      ctx.beginPath();
-      ctx.arc(node.x, node.y + 3, 22, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(31, 29, 26, 0.16)';
-      ctx.fill();
+      ctx.save();
+      ctx.translate(node.x, node.y + 17);
+      ctx.globalAlpha = node.cleared && node.type === 'adventure' ? 0.5 : 1;
+      const creature = node.bossId || node.speciesId || lairs[node.id];
+      const region = Math.min(2, Math.floor(node.realmLevel / 3));
+      const place = node.type === 'town' ? region : node.type === 'sect' ? 3 + region
+        : node.type === 'spirit_vein' ? 6 : node.type === 'adventure' ? 7 : 8;
+      const painted = creature
+        ? drawActor(ctx, creature, node.bossId ? 72 : 60, this.time)
+        : landmark(ctx, place, node.type === 'town' || node.type === 'sect' ? 86 : 64);
+      ctx.restore();
+      if (!painted) {
+        ctx.beginPath();
+        ctx.arc(node.x, node.y + 3, 22, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(31, 29, 26, 0.16)';
+        ctx.fill();
 
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, 20, 0, Math.PI * 2);
-      ctx.fillStyle = node.cleared && node.type === 'adventure' ? '#9e9788' : style.bg;
-      ctx.fill();
-      ctx.lineWidth = 2.2;
-      ctx.strokeStyle = style.border;
-      ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, 20, 0, Math.PI * 2);
+        ctx.fillStyle = node.cleared && node.type === 'adventure' ? '#9e9788' : style.bg;
+        ctx.fill();
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = style.border;
+        ctx.stroke();
 
-      ctx.beginPath();
-      ctx.arc(node.x, node.y, 16, 0, Math.PI * 2);
-      ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(244, 239, 226, 0.5)';
-      ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, 16, 0, Math.PI * 2);
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(244, 239, 226, 0.5)';
+        ctx.stroke();
 
-      ctx.fillStyle = '#f4efe2';
-      ctx.font = '700 15px "Songti SC", serif';
+        ctx.fillStyle = '#f4efe2';
+        ctx.font = '700 15px "Songti SC", serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (!paintNode(ctx, node)) ctx.fillText(style.icon, node.x, node.y + 1);
+      }
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(style.icon, node.x, node.y + 1);
-
       const cnt = npcCountByNode.get(node.id) || 0;
       if (cnt > 0) {
         const badgeText = `${cnt}人`;
         ctx.font = '700 10px sans-serif';
         const bw = ctx.measureText(badgeText).width + 8;
         ctx.fillStyle = '#b83b2a';
-        ctx.fillRect(node.x + 11, node.y - 23, bw, 15);
+        ctx.fillRect(node.x + 18, node.y - 49, bw, 15);
         ctx.strokeStyle = '#f4efe2';
         ctx.lineWidth = 1;
-        ctx.strokeRect(node.x + 11, node.y - 23, bw, 15);
+        ctx.strokeRect(node.x + 18, node.y - 49, bw, 15);
         ctx.fillStyle = '#f4efe2';
-        ctx.fillText(badgeText, node.x + 11 + bw / 2, node.y - 15.5);
+        ctx.fillText(badgeText, node.x + 18 + bw / 2, node.y - 41.5);
       }
 
       ctx.font = '700 13px "Songti SC", serif';
-      const tw = ctx.measureText(node.name).width + 14;
-      ctx.fillStyle = 'rgba(248, 243, 232, 0.9)';
-      ctx.fillRect(node.x - tw / 2, node.y + 24, tw, 20);
-      ctx.strokeStyle = 'rgba(31, 29, 26, 0.45)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(node.x - tw / 2, node.y + 24, tw, 20);
-      ctx.fillStyle = '#1f1d1a';
-      ctx.fillText(node.name, node.x, node.y + 34);
-
-      if (isCurrent) {
-        ctx.save();
-        ctx.translate(node.x, node.y - 38);
-        ctx.scale(0.82, 0.82);
-        drawHeroSprite(
-          ctx,
-          0,
-          0,
-          0,
-          this.save.equipped.attack?.school || 'sword',
-          this.time,
-          false,
-          false,
-          Boolean(this.save.equippedArtifact)
-        );
-        ctx.restore();
-      }
+      const tw = ctx.measureText(node.name).width + 32;
+      const left = node.x - tw / 2;
+      ctx.fillStyle = isCurrent ? '#873321' : isSelected ? '#16524e' : '#192f32ed';
+      ctx.fillRect(left, node.y + 19, tw, 22);
+      ctx.strokeStyle = '#ebcf91';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(left, node.y + 19, tw, 22);
+      ctx.fillStyle = '#fff6de';
+      ctx.fillText(node.name, node.x + 8, node.y + 30);
+      ctx.fillStyle = '#f7cc78';
+      ctx.fillText(style.icon, left + 11, node.y + 30);
     }
 
+    const current = nodes.find(n => n.id === this.save.currentNodeId);
+    if (current) {
+      let x = current.x, y = current.y;
+      let direction = 1;
+      if (this.flight) {
+        const { from, to, start, duration } = this.flight;
+        const t = Math.min(1, (this.time - start) / duration);
+        const f = t * t * (3 - 2 * t);
+        x = from.x + (to.x - from.x) * f;
+        y = from.y + (to.y - from.y) * f - 64 * Math.sin(t * Math.PI);
+        direction = to.x < from.x ? -1 : 1;
+        if (t === 1) this.flight = undefined;
+      }
+      ctx.save();
+      ctx.translate(x - 36 * direction, y - 38 + Math.sin(this.time * 3) * 3);
+      ctx.scale(direction, 1);
+      ctx.shadowColor = '#fffbe1';
+      ctx.shadowBlur = 5;
+      if (!drawActor(ctx, { school: this.save.equipped.attack?.school || 'sword', gear: this.save.equippedGear ?? {} }, 66, this.time)) {
+        drawHeroSprite(ctx, 0, -18, 0, this.save.equipped.attack?.school || 'sword', this.time, false, false, false);
+      }
+      ctx.fillStyle = '#fdf5cb';
+      ctx.strokeStyle = '#236665';
+      ctx.beginPath();
+      ctx.moveTo(this.flight ? -85 : -26, 3);
+      ctx.lineTo(34, 0);
+      ctx.lineTo(22, 5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
     ctx.restore();
 
     // 右上角下方常驻水墨缩略小地图
-    const mw = 154;
-    const mh = 54;
+    const mw = w < 950 ? 114 : 154;
+    const mh = w < 950 ? 40 : 54;
     const mx = w - mw - 12;
-    const my = 66;
+    const my = w < 950 ? 80 : 66;
     ctx.save();
     ctx.fillStyle = 'rgba(248, 243, 232, 0.9)';
     ctx.fillRect(mx, my, mw, mh);
@@ -353,11 +340,12 @@ export class WorldMapView {
     ctx.lineWidth = 1.5;
     ctx.strokeRect(mx, my, mw, mh);
 
-    // 五州分割淡线
+    // 九州分割淡线
     ctx.strokeStyle = 'rgba(31, 29, 26, 0.16)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (const frac of [0.2, 0.4, 0.6, 0.8]) {
+    for (let i = 1; i < REGIONS.length; i++) {
+      const frac = i / REGIONS.length;
       ctx.moveTo(mx + mw * frac, my);
       ctx.lineTo(mx + mw * frac, my + mh);
     }

@@ -1,7 +1,7 @@
 import { MonsterTemplate } from '../types/game';
 
 export const MONSTERS: Record<string, MonsterTemplate> = {
-  // ===== 9 种普通妖兽（覆盖全十境） =====
+  // ===== 原五州普通妖兽（新四洲使用 frontierPool） =====
   fox_demon: {
     id: 'fox_demon',
     name: '赤尾狐妖',

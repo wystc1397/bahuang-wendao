@@ -1,9 +1,9 @@
 import { AudioEngine } from '../core/AudioEngine';
 import { REALMS } from '../data/realms';
 import { MapNode, MapNodeType, SaveData } from '../types/game';
-import { WORLD_HEIGHT, WORLD_WIDTH } from '../world/MapGenerator';
+import { REGIONS, REGION_WIDTH, WORLD_HEIGHT } from '../world/MapGenerator';
 
-const WORLD_W = WORLD_WIDTH;
+const regionOf = (n: MapNode) => Math.floor(n.x / REGION_WIDTH);
 const WORLD_H = WORLD_HEIGHT;
 
 const TYPE_META: Record<MapNodeType, { label: string; color: string; icon: string }> = {
@@ -25,7 +25,7 @@ export function openGlobalMapModal(
   backdrop.innerHTML = `
     <div class="modal-panel" style="max-width:820px;">
       <div class="modal-header">
-        <h2>八荒五州 · 全局山河图（10城 · 10宗 · 20秘境 · 360修士）</h2>
+        <h2>九州山河图 · ${save.mapNodes.length} 处地标</h2>
         <button class="ink-btn ghost" data-close>关闭</button>
       </div>
       <div class="modal-body"></div>
@@ -43,12 +43,14 @@ export function openGlobalMapModal(
 
   const body = backdrop.querySelector('.modal-body') as HTMLDivElement;
   let filter: 'all' | MapNodeType = 'all';
+  let overview = false;
   let pickedId = save.currentNodeId;
 
   const render = () => {
     const nodes = save.mapNodes;
     const curNode = nodes.find((n) => n.id === save.currentNodeId) || nodes[0];
     const picked = nodes.find((n) => n.id === pickedId) || curNode;
+    const region = regionOf(picked);
     const dist = Math.hypot(picked.x - curNode.x, picked.y - curNode.y);
     const travelDays = Math.max(1, Math.min(15, Math.round(dist / 130)));
     const isHere = picked.id === curNode.id;
@@ -65,12 +67,12 @@ export function openGlobalMapModal(
       { id: 'adventure', label: '奇遇' },
     ];
 
-    const pinsHtml = nodes
-      .filter((n) => filter === 'all' || n.type === filter)
+    const pins = (area: number) => nodes
+      .filter((n) => regionOf(n) === area && (filter === 'all' || n.type === filter))
       .map((n) => {
         const meta = TYPE_META[n.type] || TYPE_META.mountain;
-        const leftPct = ((n.x / WORLD_W) * 100).toFixed(2);
-        const topPct = ((n.y / WORLD_H) * 100).toFixed(2);
+        const leftPct = (5 + (n.x % REGION_WIDTH) / REGION_WIDTH * 90).toFixed(2);
+        const topPct = (1 + n.y / WORLD_H * 89).toFixed(2);
         const active = n.id === picked.id;
         const isMe = n.id === save.currentNodeId;
         return `
@@ -88,6 +90,11 @@ export function openGlobalMapModal(
       .join('');
 
     body.innerHTML = `
+      <div class="region-picker">
+        ${REGIONS.map((name, i) => `<button data-region="${i}" aria-pressed="${!overview && region === i}">
+          ${name}<small>${regionOf(curNode) === i ? '所在' : i >= 5 ? '随境' : ''}</small>
+        </button>`).join('')}
+      </div>
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:8px;">
         <div class="tabs" style="margin:0;border:none;padding:0;flex-wrap:wrap;">
           ${filterBtns
@@ -97,22 +104,19 @@ export function openGlobalMapModal(
             )
             .join('')}
         </div>
-        <span class="tag-pill">点击任意地标定位或御剑直达</span>
+        <button class="ink-btn" data-overview>${overview ? '查看本洲' : '九洲总览'}</button>
       </div>
 
-      <div class="gmap-canvas">
-        <div class="gmap-region" style="left:0%;width:20%;">永宁州</div>
-        <div class="gmap-region" style="left:20%;width:20%;">华封州</div>
-        <div class="gmap-region" style="left:40%;width:20%;">云陌州</div>
-        <div class="gmap-region" style="left:60%;width:20%;">慕仙洲</div>
-        <div class="gmap-region" style="left:80%;width:20%;border-right:none;">赤幽州</div>
-        ${pinsHtml}
-      </div>
+      ${overview ? `<div class="gmap-overview">
+        ${REGIONS.map((name,i) => `<div class="gmap-canvas region-${i}">
+          <b>${name}</b>${pins(i)}
+        </div>`).join('')}
+      </div>` : `<div class="gmap-canvas region-${region}">${pins(region)}</div>`}
 
       <div class="item-card" style="margin-top:10px;padding:10px 12px;display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
         <div style="flex:1;min-width:220px;">
           <div class="i-head">
-            <span>${picked.name} · <small>${REALMS[picked.realmLevel]?.name || '炼气'}区</small></span>
+            <span>${REGIONS[region]} · ${picked.name} · <small>${REALMS[picked.realmLevel]?.name || '炼气'}区</small></span>
             <span class="tag-pill">${TYPE_META[picked.type]?.label}${npcCountHere > 0 ? ` · ${npcCountHere}位修士` : ''}</span>
           </div>
           <div class="i-desc" style="margin-top:3px;">${picked.desc}</div>
@@ -128,10 +132,34 @@ export function openGlobalMapModal(
       </div>
     `;
 
+    body.querySelector('[data-overview]')?.addEventListener('click', () => {
+      overview = !overview;
+      render();
+    });
+
+    body.querySelectorAll<HTMLButtonElement>('[data-region]').forEach(btn => {
+      btn.onclick = () => {
+        AudioEngine.playClick();
+        overview = false;
+        const target = Number(btn.dataset.region);
+        const local = nodes.filter(n => regionOf(n) === target);
+        const match = local.find(n => n.type === filter);
+        if (!match) filter = 'all';
+        pickedId = (match || local.find(n => n.id === save.currentNodeId) || local[0]).id;
+        render();
+      };
+    });
+
     body.querySelectorAll('[data-gflt]').forEach((btn) => {
       btn.addEventListener('click', () => {
         AudioEngine.playClick();
         filter = btn.getAttribute('data-gflt') as typeof filter;
+        const first = nodes.find(n => (overview || regionOf(n) === region) && n.type === filter);
+        if (!first && filter !== 'all') {
+          overview = true;
+          pickedId = nodes.find(n => n.type === filter)?.id || picked.id;
+        }
+        if (first && picked.type !== filter) pickedId = first.id;
         render();
       });
     });

@@ -1,4 +1,7 @@
-import { drawHeroSprite, drawMonsterSprite } from '../art/Sprites';
+import { drawMandala, drawSpell, SpellEffects } from '../art/Spells';
+import { Actor, Cultivator, DEATH_TIME, drawActor, Motion } from '../art/Actors';
+import { paintArena } from '../art/Scenery';
+import { drawHeroSprite, drawMonsterSprite, monsterSize } from '../art/Sprites';
 import { AudioEngine } from '../core/AudioEngine';
 import { computePlayerStats, getMaterialCount } from '../core/GameState';
 import {
@@ -10,6 +13,7 @@ import {
   rollGemDrop,
 } from '../data/equipment';
 import { getArtifactTemplate } from '../data/gachaArtifacts';
+import { FRONTIERS, frontierBoss, frontierPool } from '../data/frontier';
 import { getMonstersForRealm, MONSTERS } from '../data/monsters';
 import { DOMAINS, REALMS, SCHOOL_LABEL } from '../data/realms';
 import { rollRandomSkill } from '../data/skills';
@@ -26,26 +30,27 @@ import {
 } from '../types/game';
 
 export interface CombatConfig {
+  frontier?: number;
+  speciesId?: string;
   realmLevel: number;
   bossId?: string;
   finalBossId?: string;
   totalStages?: number;
   waveCount?: number;
   title: string;
-  duelNpc?: {
+  duelNpc?: Cultivator & {
     id: string;
     name: string;
     title: string;
     realmIndex: number;
-    school: ElementSchool;
     lethal: boolean;
     seizeRank?: 'elder' | 'master';
   };
   sectWar?: {
     targetSectId: string;
     targetSectName: string;
-    enemies: { name: string; title: string; realmIndex: number; school: ElementSchool; isMaster: boolean }[];
-    allies: { name: string; school: ElementSchool; realmIndex: number }[];
+    enemies: (Cultivator & { name: string; title: string; realmIndex: number; isMaster: boolean })[];
+    allies: (Cultivator & { name: string; realmIndex: number })[];
   };
   towerFloor?: number;
   difficulty?: DifficultyLevel;
@@ -131,6 +136,7 @@ interface Projectile {
 }
 
 interface MinionEntity {
+  motion: Motion;
   x: number;
   y: number;
   life: number;
@@ -170,6 +176,8 @@ interface GroundDrop {
 }
 
 interface EnemyEntity {
+  actor: Actor;
+  motion: Motion;
   id: number;
   tpl: MonsterTemplate;
   x: number;
@@ -204,6 +212,8 @@ interface EnemyEntity {
 }
 
 interface Telegraph {
+  color?: string;
+  owner?: number;
   kind: 'circle' | 'line';
   x: number;
   y: number;
@@ -271,9 +281,9 @@ interface ArtifactVfx {
   maxLife: number;
 }
 
-interface AllyEntity {
+interface AllyEntity extends Cultivator {
   name: string;
-  school: ElementSchool;
+  motion: Motion;
   x: number;
   y: number;
   atk: number;
@@ -386,6 +396,11 @@ export class CombatEngine {
   private goldEarned = 0;
   private droppedMaterials: { id: string; count: number }[] = [];
   private finished = false;
+  private readonly motion = new Motion();
+  private readonly spellEffects = new SpellEffects();
+  private elapsed = 0;
+  private fallen: { enemy: EnemyEntity; age: number }[] = [];
+  private ending?: { result: CombatResult; age: number };
   private paused = false;
   private destroyed = false;
   private rafId = 0;
@@ -455,6 +470,10 @@ export class CombatEngine {
     if (this.config.tribulation) {
       return { outer: '#221d2b', floor: '#2f283b', border: 'rgba(184,148,255,0.45)', particle: '#c7b8ff', vy: 32 };
     }
+    if (this.config.frontier !== undefined) {
+      const { tint, particle } = FRONTIERS[this.config.frontier];
+      return { outer: '#252a34', floor: tint, border: '#61513a', particle, vy: 18 };
+    }
     const r = this.config.realmLevel;
     if (r <= 1) {
       // 永宁州：青林竹叶
@@ -491,6 +510,7 @@ export class CombatEngine {
     if (!this.nextStagePortal || this.finished) return;
     this.nextStagePortal = null;
     this.stageIndex++;
+    this.fallen = [];
     this.currentWave = 1;
     const isFinalBossStage = this.stageIndex === this.totalStages;
     this.totalWaves = isFinalBossStage ? 1 : 2;
@@ -521,6 +541,8 @@ export class CombatEngine {
         this.allies.push({
           name: `${comp.relation}·${comp.name}`,
           school: comp.school,
+          gender: comp.gender,
+          motion: new Motion(),
           x: this.px - 65,
           y: this.py + 10,
           atk: Math.max(this.stats.atk * 0.55, r.baseAtk * 0.9),
@@ -536,6 +558,8 @@ export class CombatEngine {
         this.allies.push({
           name: al.name,
           school: al.school,
+          gender: al.gender,
+          motion: new Motion(),
           x: this.px + (idx - 1) * 95,
           y: this.py + 45,
           atk: Math.max(this.stats.atk * 0.45, r.baseAtk * 0.8),
@@ -737,6 +761,7 @@ export class CombatEngine {
       return;
     }
     if (!this.consumeResource(sk.mpCost)) return;
+    this.motion.attack(this.aimAngle);
     this.ultCharge = 0;
     this.cdUltimate = this.calcCooldown(sk);
     this.ultSchool = sk.school;
@@ -939,7 +964,7 @@ export class CombatEngine {
     kind: 'wood' | 'earth' | 'ghost' = 'wood'
   ): void {
     if (this.minions.length >= 10) this.minions.shift();
-    this.minions.push({ x, y, life, fireCd: 0.4, damage, radius: kind === 'earth' ? 16 : 13, kind });
+    this.minions.push({ motion: new Motion(), x, y, life, fireCd: 0.4, damage, radius: kind === 'earth' ? 16 : 13, kind });
     this.spawnBurst(x, y, kind === 'ghost' ? '#9b6ad6' : kind === 'earth' ? '#b88b4a' : '#2d8659', 10);
   }
 
@@ -955,6 +980,7 @@ export class CombatEngine {
   }
 
   private castAttack(sk: SkillItem): void {
+    this.motion.attack(this.aimAngle);
     const m = this.calcSkillMetrics(sk);
     const angle = this.aimAngle;
 
@@ -1312,6 +1338,8 @@ export class CombatEngine {
   }
 
   private castSpecial(sk: SkillItem): void {
+    this.spellEffects.add(this.px, this.py, sk.school, this.elapsed, true);
+    this.motion.attack(this.aimAngle);
     const m = this.calcSkillMetrics(sk);
     const angle = this.aimAngle;
 
@@ -1555,6 +1583,8 @@ export class CombatEngine {
     const len = Math.hypot(dx, dy);
     const dirAngle = len > 0.1 ? Math.atan2(dy, dx) : this.aimAngle;
 
+    this.motion.attack(dirAngle);
+    this.spellEffects.add(startX, startY, sk.school, this.elapsed, true);
     const dashDist = sk.school === 'wind' ? 225 : 175;
     this.px = Math.max(36, Math.min(ARENA_W - 36, this.px + Math.cos(dirAngle) * dashDist));
     this.py = Math.max(36, Math.min(ARENA_H - 36, this.py + Math.sin(dirAngle) * dashDist));
@@ -1743,6 +1773,7 @@ export class CombatEngine {
       Math.round(rawDmg * dmgMult * critMult * (0.93 + Math.random() * 0.14))
     );
     e.hp -= dmg;
+    this.spellEffects.add(e.x, e.y, school, this.elapsed);
     e.hitFlash = 0.1;
     AudioEngine.playHit(isCrit);
 
@@ -1760,6 +1791,7 @@ export class CombatEngine {
         Math.min(ARENA_W - 50, e.x + 42),
         e.y
       );
+      clone.actor = e.actor;
       clone.eliteTier = 'blue';
       clone.didSplit = true;
       this.enemies.push(clone);
@@ -2094,6 +2126,7 @@ export class CombatEngine {
       this.spawnText(e.x, e.y - 24, '幽魂起!', '#9b6ad6', 13);
     }
     this.enemies = this.enemies.filter((x) => x.id !== e.id);
+    this.fallen.push({ enemy: e, age: 0 });
     if (this.enemies.length === 0) {
       if (this.currentWave < this.totalWaves) {
         this.currentWave++;
@@ -2220,6 +2253,7 @@ export class CombatEngine {
         goldReward: Math.round(180 * diffCfg.goldMult),
       };
       const ent = this.createEnemyEntity(mirrorTpl, cx, cy - 170);
+      ent.actor = { school: this.save.equipped.attack?.school || 'sword', gear: this.save.equippedGear ?? {} };
       if (diff >= 2) this.promoteToElite(ent, 'gold', 1);
       this.enemies.push(ent);
       this.ultBanner = {
@@ -2253,6 +2287,7 @@ export class CombatEngine {
           goldReward: Math.round(220 * Math.pow(1.4, en.realmIndex)),
         };
         const ent = this.createEnemyEntity(tpl, cx + (idx - 1.5) * 165, cy - 170);
+        ent.actor = en;
         if (diff >= 1) {
           this.promoteToElite(ent, en.isMaster ? 'gold' : 'blue', diffCfg.eliteAffixCount);
         }
@@ -2347,12 +2382,16 @@ export class CombatEngine {
         goldReward: Math.round(160 * Math.pow(1.65, dn.realmIndex)),
       };
       const ent = this.createEnemyEntity(npcTpl, cx, cy - 160);
+      ent.actor = dn;
       if (diff >= 1) {
         this.promoteToElite(ent, diff >= 3 ? 'gold' : 'blue', diffCfg.eliteAffixCount);
       }
       this.enemies.push(ent);
       return;
     }
+
+    const localPool = this.config.frontier === undefined ? undefined
+      : frontierPool(this.config.frontier, this.config.realmLevel, this.config.speciesId);
 
     // 5. 多关卡终极 Boss 关 或 单关 Boss 战
     const isFinalBossStage =
@@ -2365,7 +2404,8 @@ export class CombatEngine {
         allBosses.find((b) => b.realmLevel === this.config.realmLevel) ||
         allBosses[Math.min(allBosses.length - 1, this.config.realmLevel)] ||
         MONSTERS.boss_wuluo;
-      const baseBoss =
+      const baseBoss = this.config.frontier !== undefined
+        ? frontierBoss(this.config.frontier, this.config.realmLevel) :
         (this.config.finalBossId && MONSTERS[this.config.finalBossId]) ||
         (this.config.bossId && MONSTERS[this.config.bossId]) ||
         fallbackBoss;
@@ -2376,15 +2416,16 @@ export class CombatEngine {
         hp: Math.round(baseBoss.hp * diffCfg.hpMult * stageBoost),
         atk: Math.round(baseBoss.atk * diffCfg.atkMult * stageBoost),
       };
-      const bossEnt = this.createEnemyEntity(scaledBoss, cx, cy - 180);
+      // Keep the regional boss below the HUD and leave a clear arrival point.
+      const bossEnt = this.createEnemyEntity(scaledBoss, cx, localPool ? cy - 32 : cy - 180);
       if (diff >= 2) this.promoteToElite(bossEnt, 'gold', Math.min(2, diffCfg.eliteAffixCount));
       this.enemies.push(bossEnt);
 
-      const minions = getMonstersForRealm(baseBoss.realmLevel);
+      const minions = localPool ?? getMonstersForRealm(baseBoss.realmLevel);
       const escortCount = Math.round(8 * diffCfg.mobCountMult);
       for (let i = 0; i < escortCount; i++) {
-        const mt = minions[i % minions.length];
-        const a = (Math.PI * 2 * i) / escortCount;
+        const mt = localPool ? minions[Math.floor(Math.random()*minions.length)] : minions[i % minions.length];
+        const a = (Math.PI * 2 * (localPool ? i + 0.5 : i)) / escortCount;
         const scaledMinion: MonsterTemplate = {
           ...mt,
           hp: Math.round(mt.hp * diffCfg.hpMult * stageBoost),
@@ -2393,7 +2434,7 @@ export class CombatEngine {
         const ent = this.createEnemyEntity(
           scaledMinion,
           Math.max(80, Math.min(ARENA_W - 80, cx + Math.cos(a) * 320)),
-          Math.max(80, Math.min(ARENA_H - 80, cy - 100 + Math.sin(a) * 200))
+          Math.max(80, Math.min(ARENA_H - 80, cy - 100 + Math.sin(a) * (localPool ? 156 : 200)))
         );
         if (i < 2) this.promoteToElite(ent, 'blue', diffCfg.eliteAffixCount);
         this.enemies.push(ent);
@@ -2403,8 +2444,8 @@ export class CombatEngine {
 
     // 6. 普通秘境/野外多关卡清怪阶段：宽广地图暗黑怪海 + 蓝/金精英群
     const stageScale = 1 + (this.stageIndex - 1) * 0.2;
-    const pool = getMonstersForRealm(this.config.realmLevel);
-    const trashCount = Math.min(34, Math.round((12 + this.currentWave * 4 + this.stageIndex * 2) * diffCfg.mobCountMult));
+    const pool = localPool ?? getMonstersForRealm(this.config.realmLevel);
+    const trashCount = Math.min(localPool ? 40 : 34, Math.round(((localPool ? 16 : 12) + this.currentWave * 4 + this.stageIndex * 2) * diffCfg.mobCountMult));
     for (let i = 0; i < trashCount; i++) {
       const base = pool[Math.floor(Math.random() * pool.length)];
       const tpl: MonsterTemplate = {
@@ -2465,6 +2506,8 @@ export class CombatEngine {
   private createEnemyEntity(tpl: MonsterTemplate, x: number, y: number): EnemyEntity {
     return {
       id: this.nextEnemyId++,
+      actor: tpl.id,
+      motion: new Motion(),
       tpl,
       x,
       y,
@@ -2508,7 +2551,7 @@ export class CombatEngine {
     if (victory && (this.config.bossId || Math.random() < 0.48)) {
       droppedSkill = rollRandomSkill(this.config.realmLevel, this.stats.luck);
     }
-    this.onFinish({
+    const result: CombatResult = {
       victory,
       hpRatio: Math.max(0.1, this.hp / this.stats.maxHp),
       mpRatio: Math.max(0.1, this.mp / this.stats.maxMp),
@@ -2523,7 +2566,15 @@ export class CombatEngine {
       defeatedBossIds: victory ? this.defeatedBossIds : [],
       usedHpPills: this.usedHpPills,
       usedMpPills: this.usedMpPills,
-    });
+    };
+    // Freeze combat immediately. Only the visual aftermath runs before the results panel.
+    if (victory || this.hp <= 0) {
+      this.ending = { result, age: 0 };
+      this.shakeTimer = 0;
+      this.pushHud();
+    } else {
+      this.onFinish(result);
+    }
   }
 
   private shake(duration: number, amp: number): void {
@@ -2887,6 +2938,7 @@ export class CombatEngine {
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) my += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mx -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mx += 1;
+    const oldX = this.px, oldY = this.py;
     const mLen = Math.hypot(mx, my);
     if (mLen > 0.05) {
       const nx = mx / Math.max(1, mLen);
@@ -2898,6 +2950,7 @@ export class CombatEngine {
       this.py = Math.max(30, Math.min(ARENA_H - 30, this.py + ny * spd * dt));
     }
 
+    this.motion.move(this.px - oldX, this.py - oldY, dt);
     this.updateAim();
     this.updateDiabloSystems(dt);
 
@@ -2942,6 +2995,7 @@ export class CombatEngine {
 
     // 道侣/师父助战 & 宗门同门 AI 更新
     for (const al of this.allies) {
+      const oldX = al.x, oldY = al.y;
       al.fireCd -= dt;
       al.healCd -= dt;
       const dx = this.px - 60 - al.x;
@@ -2951,10 +3005,12 @@ export class CombatEngine {
         al.x += (dx / dToPlayer) * 165 * dt;
         al.y += (dy / dToPlayer) * 165 * dt;
       }
+      al.motion.move(al.x - oldX, al.y - oldY, dt);
       const target = this.getNearestEnemy(al.x, al.y);
       if (target && al.fireCd <= 0) {
         al.fireCd = 0.78;
         const a = Math.atan2(target.y - al.y, target.x - al.x);
+        al.motion.attack(a);
         this.projectiles.push({
           x: al.x,
           y: al.y,
@@ -2995,6 +3051,7 @@ export class CombatEngine {
         this.minions.splice(i, 1);
         continue;
       }
+      const oldX = mn.x, oldY = mn.y;
       const t = this.getNearestEnemy(mn.x, mn.y);
       if (t) {
         const d = Math.hypot(t.x - mn.x, t.y - mn.y);
@@ -3005,6 +3062,7 @@ export class CombatEngine {
         if (mn.fireCd <= 0) {
           mn.fireCd = 0.72;
           const a = Math.atan2(t.y - mn.y, t.x - mn.x);
+          mn.motion.attack(a);
           this.projectiles.push({
             x: mn.x,
             y: mn.y,
@@ -3022,6 +3080,7 @@ export class CombatEngine {
           });
         }
       }
+      mn.motion.move(mn.x - oldX, mn.y - oldY, dt);
     }
 
     // 小李飞剑
@@ -3205,8 +3264,8 @@ export class CombatEngine {
       const tg = this.telegraphs[i];
       tg.elapsed += dt;
       if (tg.elapsed >= tg.duration) {
-        tg.onTrigger();
         this.telegraphs.splice(i, 1);
+        if (tg.owner === undefined || this.enemies.some(e => e.id === tg.owner)) tg.onTrigger();
       }
     }
 
@@ -3258,9 +3317,13 @@ export class CombatEngine {
       }
 
       const aiDt = e.chillTimer > 0 ? dt * 0.48 : dt;
+      const oldX = e.x, oldY = e.y;
       this.updateEnemyAI(e, aiDt);
+      e.motion.move(e.x - oldX, e.y - oldY, aiDt);
+      if (!e.motion.moving && !e.motion.strike) e.motion.facing = this.px < e.x ? -1 : 1;
 
       if (Math.hypot(e.x - this.px, e.y - this.py) < e.radius + 15) {
+        if (!this.invulnTimer) e.motion.attack(Math.atan2(this.py - e.y, this.px - e.x));
         this.damagePlayer(e.tpl.atk);
       }
     }
@@ -3372,7 +3435,15 @@ export class CombatEngine {
       }
     }
 
-    // 粒子、残影、飘字
+    this.updateEffects(dt);
+    this.hudSyncTimer += dt;
+    if (this.hudSyncTimer >= 0.08) {
+      this.hudSyncTimer = 0;
+      this.pushHud();
+    }
+  }
+
+  private updateEffects(dt: number): void {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const pt = this.particles[i];
       pt.life -= dt;
@@ -3411,12 +3482,6 @@ export class CombatEngine {
       this.ultBanner.life -= dt;
       if (this.ultBanner.life <= 0) this.ultBanner = null;
     }
-
-    this.hudSyncTimer += dt;
-    if (this.hudSyncTimer >= 0.08) {
-      this.hudSyncTimer = 0;
-      this.pushHud();
-    }
   }
 
   private updateEnemyAI(e: EnemyEntity, dt: number): void {
@@ -3448,6 +3513,7 @@ export class CombatEngine {
       }
       e.aiTimer -= dt;
       if (e.aiTimer <= 0) {
+        e.motion.attack(angle);
         e.aiTimer = 2.0 + Math.random() * 0.7;
         this.fireEnemyBullet(e.x, e.y, angle, 240, e.tpl.atk, '#b83b2a', 7);
       }
@@ -3473,6 +3539,7 @@ export class CombatEngine {
             const a = Math.atan2(ty - e.y, tx - e.x);
             e.vx = Math.cos(a) * 430;
             e.vy = Math.sin(a) * 430;
+            e.motion.attack(a);
             e.charging = { tx, ty, timer: 0.55 };
           },
         });
@@ -3484,7 +3551,10 @@ export class CombatEngine {
         e.y += (dy / dist) * e.tpl.speed * dt;
       }
       e.aiTimer -= dt;
-      if (e.aiTimer <= 0) {
+      if (e.aiTimer <= 0 && e.tpl.behavior === 'frontier_lord') {
+        this.castFrontierSkill(e, angle);
+      } else if (e.aiTimer <= 0) {
+        e.motion.attack(angle);
         e.aiPhase = (e.aiPhase + 1) % 3;
         const highTier = e.tpl.realmLevel >= 3;
         const bSpeed = 240 + Math.min(130, e.tpl.realmLevel * 16);
@@ -3536,6 +3606,7 @@ export class CombatEngine {
                 const a = Math.atan2(ty - e.y, tx - e.x);
                 e.vx = Math.cos(a) * 540;
                 e.vy = Math.sin(a) * 540;
+                e.motion.attack(a);
                 e.charging = { tx, ty, timer: 0.62 };
               },
             });
@@ -3559,6 +3630,96 @@ export class CombatEngine {
 
     e.x = Math.max(36, Math.min(ARENA_W - 36, e.x));
     e.y = Math.max(36, Math.min(ARENA_H - 36, e.y));
+  }
+
+  private castFrontierSkill(e: EnemyEntity, angle: number) {
+    const region = this.config.frontier!;
+    const boss = FRONTIERS[region].boss;
+    const phase = e.aiPhase;
+    const tier = e.tpl.realmLevel;
+    const { x, y } = e;
+    const tx = this.px, ty = this.py;
+    const delay = 1.12 - tier * 0.03;
+    const speed = 195 + tier * 12;
+    const count = 8 + 2 * Math.floor(tier / 3);
+    const tau = Math.PI * 2;
+    e.aiTimer = 2.95 - tier * 0.07;
+    e.aiPhase = 1 - phase;
+    e.motion.attack(angle);
+    this.ultBanner = { text: boss.name + ' · ' + boss.skills[phase], color: boss.color, life: 1.6, maxLife: 1.6 };
+
+    // Freeze target positions at cast time. Warning geometry also defines the hit area.
+    const warn = (a: number, b: number, radius: number, duration: number,
+                  release?: () => void, end?: [number, number]) => {
+      const [u, v] = end ?? [a, b];
+      this.telegraphs.push({
+        kind: end ? 'line' : 'circle', x: a, y: b, x2: u, y2: v,
+        color: boss.color, owner: e.id, radius, duration, elapsed: 0,
+        onTrigger: () => {
+          if (e.hp <= 0 || this.finished) return;
+          const dx = u - a, dy = v - b;
+          const t = Math.max(0, Math.min(1, ((this.px-a)*dx + (this.py-b)*dy) / (dx*dx+dy*dy || 1)));
+          if (Math.hypot(this.px-a-t*dx, this.py-b-t*dy) <= radius) this.damagePlayer(e.tpl.atk * 1.2);
+          const steps = end ? 12 : 1;
+          for (let i = 0; i < steps; i++) {
+            this.spawnBurst(a + dx*i/steps, b + dy*i/steps, boss.color, end ? 4 : 18);
+          }
+          release?.();
+        },
+      });
+    };
+    const shot = (sx: number, sy: number, a: number) =>
+      this.fireEnemyBullet(sx, sy, a, speed, e.tpl.atk * 0.88, boss.color, 9);
+    const ring = (cx: number, cy: number, offset: number) => {
+      for (let i = 0; i < count; i++) shot(cx, cy, offset + i*tau/count);
+    };
+    const line = (cx: number, cy: number, a: number, length: number, wait: number) => {
+      const dx = Math.cos(a) * length/2, dy = Math.sin(a) * length/2;
+      warn(cx-dx, cy-dy, 25, wait, undefined, [cx+dx, cy+dy]);
+    };
+
+    switch (boss.id) {
+      case 'boss_abyss_king':
+        if (!phase) {
+          for (const i of [-1, 0, 1]) warn(tx - i*104*Math.sin(angle), ty + i*104*Math.cos(angle), 68, delay+i*0.17);
+        } else {
+          warn(x, y, 58, delay, () => ring(x, y, angle));
+          warn(x, y, 38, delay+0.42, () => ring(x, y, angle+Math.PI/count));
+        }
+        break;
+      case 'boss_sun_lion':
+        if (!phase) {
+          for (const a of [angle-0.6, angle, angle+0.6]) {
+            line(x + 275*Math.cos(a), y + 275*Math.sin(a), a, 550, delay);
+          }
+        } else warn(tx, ty, 96, delay+0.15, () => ring(tx, ty, angle));
+        break;
+      case 'boss_glacier_wyrm':
+        if (!phase) {
+          line(tx, ty, angle, 530, delay);
+          line(tx, ty, angle+Math.PI/2, 530, delay+0.22);
+        } else {
+          for (let i = -2; i <= 2; i++) {
+            const sx = x - i*73*Math.sin(angle), sy = y + i*73*Math.cos(angle);
+            warn(sx, sy, 19, delay, () => shot(sx, sy, angle));
+          }
+        }
+        break;
+      case 'boss_root_king':
+        if (!phase) {
+          warn(tx, ty, 52, delay);
+          for (let i = 0; i < 6; i++) {
+            const a = i*tau/6 + angle;
+            warn(tx + Math.cos(a)*154, ty + Math.sin(a)*154, 47, delay+0.35);
+          }
+        } else {
+          for (let i = 0; i < count; i++) {
+            const a = angle + i*tau/count;
+            const sx = tx + Math.cos(a)*215, sy = ty + Math.sin(a)*215;
+            warn(sx, sy, 17, delay, () => shot(sx, sy, a+Math.PI));
+          }
+        }
+    }
   }
 
   private fireEnemyBullet(
@@ -3585,15 +3746,22 @@ export class CombatEngine {
     });
   }
 
+  // Pointer aiming uses the same unshaken camera as the renderer.
+  private camera(width: number, height: number) {
+    const zoom = Math.min(1, Math.max(0.68, height / 680));
+    const offset = height < 500 ? 0.57 : 0.5;
+    const w = width / zoom, h = height / zoom;
+    return {
+      zoom,
+      camX: Math.max(-40, Math.min(ARENA_W - w + 40, this.px - w / 2)),
+      camY: Math.max(-40, Math.min(ARENA_H - h + 40, this.py - h * offset)),
+    };
+  }
+
   private render(): void {
     const ctx = this.ctx;
-    const vw = this.canvas.getBoundingClientRect().width;
-    const vh = this.canvas.getBoundingClientRect().height;
-
-    let camX = this.px - vw / 2;
-    let camY = this.py - vh / 2;
-    camX = Math.max(-40, Math.min(ARENA_W - vw + 40, camX));
-    camY = Math.max(-40, Math.min(ARENA_H - vh + 40, camY));
+    const { width: vw, height: vh } = this.canvas.getBoundingClientRect();
+    let { camX, camY, zoom } = this.camera(vw, vh);
 
     if (this.shakeTimer > 0) {
       camX += (Math.random() - 0.5) * this.shakeAmp * 2;
@@ -3605,54 +3773,31 @@ export class CombatEngine {
     ctx.fillRect(0, 0, vw, vh);
 
     ctx.save();
+    ctx.scale(zoom, zoom);
     ctx.translate(-camX, -camY);
 
     ctx.fillStyle = theme.floor;
     ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+    const abyss = Boolean(this.config.tribulation || this.config.towerFloor) ||
+      (this.config.realmLevel >= 7 && !this.config.duelNpc && !this.config.sectWar);
+    const outdoors = this.totalStages > 1 && this.stageIndex < this.totalStages;
+    paintArena(ctx, abyss ? 'abyss' : outdoors ? 'woods' : 'court', ARENA_W, ARENA_H, theme.floor);
     ctx.strokeStyle = theme.border;
     ctx.lineWidth = 6;
     ctx.strokeRect(10, 10, ARENA_W - 20, ARENA_H - 20);
 
-    // 宽广战场地砖纹理线（增强 2400×1560 大地图走位速度感）
-    ctx.save();
-    ctx.strokeStyle = 'rgba(31, 29, 26, 0.045)';
-    ctx.lineWidth = 1.5;
-    for (let gx = 200; gx < ARENA_W; gx += 200) {
-      ctx.beginPath();
-      ctx.moveTo(gx, 16);
-      ctx.lineTo(gx, ARENA_H - 16);
-      ctx.stroke();
-    }
-    for (let gy = 200; gy < ARENA_H; gy += 200) {
-      ctx.beginPath();
-      ctx.moveTo(16, gy);
-      ctx.lineTo(ARENA_W - 16, gy);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // 五州专属环境粒子（竹叶/火星/紫电/仙尘）
+    // 各洲专属环境粒子（竹叶/火星/紫电/仙尘）
     for (const ap of this.ambientParticles) {
       ctx.globalAlpha = ap.alpha;
       ctx.fillStyle = theme.particle;
       ctx.beginPath();
-      ctx.arc(ap.x, ap.y, ap.size, 0, Math.PI * 2);
+      if (outdoors && !abyss) {
+        const turn = this.elapsed * 1.8 + ap.vx;
+        ctx.ellipse(ap.x, ap.y, ap.size * 1.5, ap.size * 0.38, turn, 0, Math.PI * 2);
+      } else ctx.arc(ap.x, ap.y, ap.size * 0.65, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-
-    // 水墨八卦阵（大地图中心与四象方位印记）
-    ctx.save();
-    ctx.translate(ARENA_W / 2, ARENA_H / 2);
-    ctx.strokeStyle = 'rgba(31, 29, 26, 0.08)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(0, 0, 320, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(0, 0, 210, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
 
     // 下一关灵渊传送阵渲染
     if (this.nextStagePortal) {
@@ -3692,17 +3837,14 @@ export class CombatEngine {
     }
 
     if (this.ultActiveTimer > 0) {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(this.px, this.py, 155, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(184, 59, 42, 0.42)';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-      ctx.restore();
+      drawMandala(ctx, this.ultSchool, this.px, this.py, 155, this.elapsed,
+        Math.min(0.76, this.ultActiveTimer * 2));
     }
+    this.spellEffects.draw(ctx, this.elapsed);
 
     // 预警圈
     for (const tg of this.telegraphs) {
+      if (tg.owner !== undefined && !this.enemies.some(e => e.id === tg.owner)) continue;
       const p = Math.min(1, tg.elapsed / tg.duration);
       ctx.save();
       if (tg.kind === 'circle') {
@@ -3710,57 +3852,79 @@ export class CombatEngine {
         ctx.arc(tg.x, tg.y, tg.radius, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(184, 59, 42, ${0.12 + p * 0.24})`;
         ctx.fill();
-        ctx.strokeStyle = 'rgba(184, 59, 42, 0.85)';
+        ctx.strokeStyle = tg.color ?? 'rgba(184, 59, 42, 0.85)';
         ctx.lineWidth = 2;
         ctx.stroke();
         ctx.beginPath();
         ctx.arc(tg.x, tg.y, tg.radius * p, 0, Math.PI * 2);
-        ctx.strokeStyle = 'rgba(184, 59, 42, 0.45)';
+        ctx.strokeStyle = tg.color ?? 'rgba(184, 59, 42, 0.45)';
         ctx.stroke();
+        if (tg.color) {
+          ctx.translate(tg.x, tg.y);
+          ctx.rotate(p * Math.PI / 2);
+          ctx.fillStyle = tg.color;
+          for (let i = 0; i < 8; i++) {
+            ctx.rotate(Math.PI / 4);
+            ctx.beginPath();
+            ctx.moveTo(tg.radius + 5, 0);
+            ctx.lineTo(tg.radius - 3, -3);
+            ctx.lineTo(tg.radius - 3, 3);
+            ctx.fill();
+          }
+        }
       } else if (tg.x2 !== undefined && tg.y2 !== undefined) {
         ctx.beginPath();
         ctx.moveTo(tg.x, tg.y);
         ctx.lineTo(tg.x2, tg.y2);
         ctx.strokeStyle = `rgba(184, 59, 42, ${0.22 + p * 0.55})`;
-        ctx.lineWidth = tg.radius * 1.3;
+        ctx.lineWidth = tg.radius * (tg.color ? 2 : 1.3);
         ctx.lineCap = 'round';
         ctx.stroke();
+        if (tg.color) {
+          ctx.lineWidth = 3;
+          ctx.setLineDash([14, 8]);
+          ctx.lineDashOffset = -p * 66;
+          ctx.strokeStyle = tg.color;
+          ctx.stroke();
+        }
       }
       ctx.restore();
     }
 
-    // 身法残影
-    for (const tr of this.trailPoints) {
-      ctx.beginPath();
-      ctx.arc(tr.x, tr.y, 14, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(31, 29, 26, ${tr.life * 0.9})`;
-      ctx.fill();
+    // Only the render queue retains the fallen. They cannot deal damage or receive hits.
+    for (const { enemy: e, age } of this.fallen) {
+      ctx.save();
+      ctx.translate(e.x, e.y + e.radius * 0.9);
+      drawActor(ctx, e.actor, monsterSize(e.radius, e.actor), this.elapsed, e.motion, false, age / DEATH_TIME);
+      ctx.restore();
     }
 
-    // 召唤花妖
+    for (const tr of this.trailPoints) {
+      ctx.save();
+      ctx.translate(tr.x, tr.y + 20);
+      ctx.globalAlpha = tr.life * 0.75;
+      drawActor(ctx, { school: this.save.equipped.attack?.school || 'sword', gear: this.save.equippedGear ?? {} }, 70, this.elapsed, this.motion);
+      ctx.restore();
+    }
+
     for (const mn of this.minions) {
-      ctx.beginPath();
-      ctx.arc(mn.x, mn.y, mn.radius, 0, Math.PI * 2);
-      ctx.fillStyle = mn.kind === 'ghost' ? '#6b4ce6' : mn.kind === 'earth' ? '#8f6b32' : '#2d8659';
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = '#d7f7e4';
-      ctx.stroke();
-      ctx.fillStyle = '#f4efe2';
-      ctx.font = '700 10px serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(mn.kind === 'ghost' ? '魂' : mn.kind === 'earth' ? '傀' : '灵', mn.x, mn.y + 1);
+      ctx.save();
+      ctx.translate(mn.x, mn.y + mn.radius);
+      ctx.globalAlpha = 0.84;
+      const actor = mn.kind === 'ghost' ? 'ghost_sword' : mn.kind === 'earth' ? 'golem_demon'
+        : { school: 'wood', gender: '女' } as const;
+      drawActor(ctx, actor, mn.radius * 3.2, this.elapsed, mn.motion, false, Math.max(0, 1 - mn.life / DEATH_TIME));
+      ctx.restore();
     }
 
     // 道侣/师父与宗门助战友军精灵
-    const allyTime = this.lastTs * 0.001;
+
     for (const al of this.allies) {
-      drawHeroSprite(ctx, al.x, al.y, this.aimAngle, al.school, allyTime, false, false, false);
+      drawHeroSprite(ctx, al.x, al.y, this.aimAngle, al.school, this.elapsed, false, false, false, al.motion, al.gender);
       ctx.fillStyle = '#2e8b7d';
       ctx.font = '700 10px "Songti SC", sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(al.name, al.x, al.y - 26);
+      ctx.fillText(al.name, al.x, al.y - 56);
     }
 
     // 延迟飞剑
@@ -3779,7 +3943,7 @@ export class CombatEngine {
     }
 
     // 敌人（采用山海经水墨精灵绘制）
-    const nowSec = this.lastTs * 0.001;
+    const nowSec = this.elapsed;
 
     // 地面爆装与暗黑冲天光柱渲染
     for (const d of this.groundDrops) {
@@ -3836,7 +4000,7 @@ export class CombatEngine {
         ctx.restore();
       }
 
-      drawMonsterSprite(ctx, e.tpl, e.x, e.y, e.radius, nowSec, e.hitFlash > 0);
+      drawMonsterSprite(ctx, e.tpl, e.x, e.y, e.radius, nowSec, e.hitFlash > 0, e.actor, e.motion);
 
       // 精英护盾无敌罩
       if (e.shieldActiveTimer && e.shieldActiveTimer > 0) {
@@ -3852,21 +4016,26 @@ export class CombatEngine {
       }
 
       if (!e.tpl.isBoss) {
+        const height = monsterSize(e.radius, e.actor);
+        const barY = e.y + e.radius * 0.9 - height * (typeof e.actor === 'string' ? 0.81 : 1) - 8;
         const bw = e.radius * 2.2;
         ctx.fillStyle = 'rgba(31, 29, 26, 0.35)';
-        ctx.fillRect(e.x - bw / 2, e.y - e.radius - 13, bw, 5);
+        ctx.fillRect(e.x - bw / 2, barY, bw, 5);
         ctx.fillStyle = e.eliteTier === 'gold' ? '#ffd35c' : e.eliteTier === 'blue' ? '#5aa9ff' : '#b83b2a';
-        ctx.fillRect(e.x - bw / 2, e.y - e.radius - 13, bw * Math.max(0, e.hp / e.maxHp), 5);
+        ctx.fillRect(e.x - bw / 2, barY, bw * Math.max(0, e.hp / e.maxHp), 5);
 
         if (e.eliteAffixes && e.eliteAffixes.length > 0) {
           ctx.font = '700 10px sans-serif';
           ctx.textAlign = 'center';
+          ctx.shadowColor = '#170b00';
+          ctx.shadowBlur = 3;
           ctx.fillStyle = e.eliteTier === 'gold' ? '#ffd35c' : '#7ec4ff';
           ctx.fillText(
             `[${e.eliteAffixes.map((a) => ELITE_AFFIX_LABEL[a]).join('·')}]`,
             e.x,
-            e.y - e.radius - 18
+            barY - 5
           );
+          ctx.shadowBlur = 0;
         }
       }
 
@@ -3903,7 +4072,11 @@ export class CombatEngine {
       nowSec,
       this.invulnTimer > 0,
       this.hitFlash > 0,
-      Boolean(activeArtTpl)
+      Boolean(activeArtTpl),
+      this.motion,
+      '男',
+      this.ending && !this.ending.result.victory ? Math.min(1, this.ending.age / DEATH_TIME) : 0,
+      this.save.equippedGear ?? {}
     );
 
     // 尊贵 SSR/SR 法宝随行双环圣光
@@ -3924,6 +4097,11 @@ export class CombatEngine {
     for (const p of this.projectiles) {
       ctx.save();
       ctx.translate(p.x, p.y);
+      if (p.fromPlayer && p.school && drawSpell(ctx, p.school, Math.atan2(p.vy, p.vx),
+          p.radius, nowSec, !!p.isTornado)) {
+        ctx.restore();
+        continue;
+      }
       if (p.isBlade) {
         ctx.rotate(Math.atan2(p.vy, p.vx));
         ctx.strokeStyle = p.color;
@@ -4168,6 +4346,9 @@ export class CombatEngine {
       ctx.font = `700 ${t.size}px "Songti SC", sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = t.color;
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = '#fff6daea';
+      ctx.strokeText(t.text, t.x, t.y);
       ctx.fillText(t.text, t.x, t.y);
     }
     ctx.globalAlpha = 1;
@@ -4175,34 +4356,33 @@ export class CombatEngine {
     ctx.restore();
 
     // 神通水墨大招横幅
-    if (this.ultBanner) {
+    if (this.ultBanner && !this.ending) {
       const a = Math.min(1, (this.ultBanner.life / this.ultBanner.maxLife) * 2.2);
       ctx.save();
       ctx.globalAlpha = a;
-      ctx.fillStyle = 'rgba(31, 29, 26, 0.78)';
-      ctx.fillRect(0, vh * 0.34, vw, 54);
-      ctx.strokeStyle = '#c9922b';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(0, vh * 0.34);
-      ctx.lineTo(vw, vh * 0.34);
-      ctx.moveTo(0, vh * 0.34 + 54);
-      ctx.lineTo(vw, vh * 0.34 + 54);
-      ctx.stroke();
-      ctx.font = '700 26px "Songti SC", serif';
+      const label = this.ultBanner.text;
+      ctx.font = vh < 500 ? '700 15px "Songti SC", serif' : '700 19px "Songti SC", serif';
+      const width = Math.min(vw * 0.56, ctx.measureText(label).width + 56);
+      const y = vh - 58;
+      ctx.translate(vw / 2, y);
+      ctx.fillStyle = '#1d2022df';
+      ctx.fillRect(-width / 2, 0, width, 36);
+      ctx.strokeStyle = '#e3b768';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(-width / 2, 0, width, 36);
       ctx.fillStyle = '#f6e7c1';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`✦ ${this.ultBanner.text} ✦`, vw / 2, vh * 0.34 + 27);
+      ctx.fillText(label, 0, 18, width - 20);
       ctx.restore();
     }
 
     // 右上角战场迷你雷达小地图（适配 2400×1560 宽广战场）
     {
-      const mw = 132;
-      const mh = 86;
+      const mw = vh < 500 ? 94 : 132;
+      const mh = vh < 500 ? 60 : 86;
       const mx = vw - mw - 14;
-      const my = 56;
+      const my = 62;
       ctx.save();
       ctx.fillStyle = 'rgba(20, 18, 16, 0.68)';
       ctx.fillRect(mx, my, mw, mh);
@@ -4514,9 +4694,23 @@ export class CombatEngine {
     if (this.destroyed) return;
     const dt = Math.min(0.05, (ts - this.lastTs) / 1000);
     this.lastTs = ts;
-    this.update(dt);
+    if (!this.paused) {
+      this.elapsed += dt;
+      for (const body of this.fallen) body.age += dt;
+      while (this.fallen.length && this.fallen[0].age >= DEATH_TIME) this.fallen.shift();
+      if (this.ending) {
+        this.motion.move(0, 0, dt);
+        this.ending.age += dt;
+        this.updateEffects(dt);
+      } else this.update(dt);
+    }
     this.render();
-    this.rafId = requestAnimationFrame(this.loop);
+    if (this.ending && this.ending.age >= DEATH_TIME) {
+      const { result } = this.ending;
+      this.ending = undefined;
+      this.onFinish(result);
+    }
+    if (!this.finished || this.ending) this.rafId = requestAnimationFrame(this.loop);
   };
 
   private resize = (): void => {
@@ -4572,10 +4766,9 @@ export class CombatEngine {
       }
     } else if (e.pointerType === 'mouse') {
       this.useMouseAim = true;
-      const camX = Math.max(-40, Math.min(ARENA_W - rect.width + 40, this.px - rect.width / 2));
-      const camY = Math.max(-40, Math.min(ARENA_H - rect.height + 40, this.py - rect.height / 2));
-      this.mouseWorldX = lx + camX;
-      this.mouseWorldY = ly + camY;
+      const { camX, camY, zoom } = this.camera(rect.width, rect.height);
+      this.mouseWorldX = lx / zoom + camX;
+      this.mouseWorldY = ly / zoom + camY;
     }
   };
 

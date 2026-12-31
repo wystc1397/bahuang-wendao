@@ -1,3 +1,6 @@
+import type { Gear } from './Outfit';
+import { Actor, Motion, drawActor } from './Actors';
+import { paintBeast } from './Atlas';
 import { ArtifactGrade, ElementSchool, MonsterTemplate } from '../types/game';
 
 const SCHOOL_PALETTE: Record<
@@ -18,66 +21,6 @@ const SCHOOL_PALETTE: Record<
   earth: { robe: '#3d3328', trim: '#d6b47c', aura: 'rgba(148, 112, 62, 0.36)', weapon: '#8f6b32' },
 };
 
-// 生成水墨仙侠修士 SVG 头像/立绘（用于创角、HUD、人物面板、NPC 卡片）
-export function createCultivatorSvg(
-  school: ElementSchool,
-  gender: '男' | '女' = '男',
-  size = 64
-): string {
-  const pal = SCHOOL_PALETTE[school] || SCHOOL_PALETTE.sword;
-  const hairExtra =
-    gender === '女'
-      ? `<path d="M22 30 Q14 48 18 66 L26 62 Z" fill="#1f1d1a"/><path d="M58 30 Q66 48 62 66 L54 62 Z" fill="#1f1d1a"/>`
-      : `<path d="M24 30 Q20 42 22 52 L28 48 Z" fill="#1f1d1a"/><path d="M56 30 Q60 42 58 52 L52 48 Z" fill="#1f1d1a"/>`;
-
-  let backWeapon = '';
-  if (school === 'sword') {
-    backWeapon = `<line x1="16" y1="68" x2="64" y2="14" stroke="${pal.trim}" stroke-width="4" stroke-linecap="round"/><line x1="56" y1="16" x2="66" y2="26" stroke="#c9922b" stroke-width="3"/>`;
-  } else if (school === 'fire') {
-    backWeapon = `<circle cx="40" cy="36" r="27" fill="none" stroke="${pal.trim}" stroke-width="2.5" stroke-dasharray="6 5"/><circle cx="40" cy="10" r="4" fill="#d94e28"/>`;
-  } else if (school === 'thunder') {
-    backWeapon = `<polyline points="16,24 26,34 18,42 30,54" fill="none" stroke="${pal.trim}" stroke-width="2.5"/><polyline points="64,24 54,34 62,42 50,54" fill="none" stroke="${pal.trim}" stroke-width="2.5"/>`;
-  } else if (school === 'blade') {
-    backWeapon = `<path d="M14 66 Q40 24 66 12 Q58 32 22 70 Z" fill="${pal.weapon}" opacity="0.85"/>`;
-  } else if (school === 'wind') {
-    backWeapon = `<path d="M12 44 Q24 18 40 28 Q56 18 68 44" fill="none" stroke="${pal.trim}" stroke-width="2.5"/>`;
-  } else {
-    backWeapon = `<circle cx="20" cy="24" r="5" fill="#8be0a4" opacity="0.8"/><circle cx="60" cy="24" r="5" fill="#8be0a4" opacity="0.8"/><circle cx="40" cy="11" r="4" fill="#2d8659"/>`;
-  }
-
-  return `
-    <svg width="${size}" height="${size}" viewBox="0 0 80 80" xmlns="http://www.w3.org/2000/svg" class="cultivator-svg">
-      <defs>
-        <radialGradient id="aura_${school}" cx="50%" cy="50%" r="50%">
-          <stop offset="0%" stop-color="${pal.trim}" stop-opacity="0.45"/>
-          <stop offset="100%" stop-color="${pal.trim}" stop-opacity="0"/>
-        </radialGradient>
-      </defs>
-      <circle cx="40" cy="40" r="38" fill="#f6f0e2" stroke="#1f1d1a" stroke-width="2"/>
-      <circle cx="40" cy="40" r="34" fill="url(#aura_${school})"/>
-      ${backWeapon}
-      ${hairExtra}
-      <!-- 仙袍肩身 -->
-      <path d="M16 74 Q22 50 40 50 Q58 50 64 74 Z" fill="${pal.robe}" stroke="#1f1d1a" stroke-width="1.6"/>
-      <path d="M32 51 L40 65 L48 51" fill="none" stroke="${pal.trim}" stroke-width="2.4"/>
-      <path d="M28 54 L40 72 L52 54" fill="none" stroke="#f4efe2" stroke-width="1.2" opacity="0.7"/>
-      <!-- 颈与面容 -->
-      <rect x="36" y="42" width="8" height="10" rx="3" fill="#f3dcc4"/>
-      <ellipse cx="40" cy="34" rx="12" ry="13.5" fill="#f7e4cf" stroke="#1f1d1a" stroke-width="1.3"/>
-      <!-- 头发与道冠 -->
-      <path d="M27 32 Q28 17 40 17 Q52 17 53 32 Q48 24 40 24 Q32 24 27 32 Z" fill="#1f1d1a"/>
-      <rect x="35" y="13" width="10" height="7" rx="2" fill="#c9922b" stroke="#1f1d1a" stroke-width="1"/>
-      <line x1="30" y1="16" x2="50" y2="16" stroke="${pal.trim}" stroke-width="2" stroke-linecap="round"/>
-      <!-- 剑眉星目 -->
-      <path d="M32 31 L37 32.5" stroke="#1f1d1a" stroke-width="1.4" stroke-linecap="round"/>
-      <path d="M48 31 L43 32.5" stroke="#1f1d1a" stroke-width="1.4" stroke-linecap="round"/>
-      <circle cx="35" cy="35" r="1.4" fill="#1f1d1a"/>
-      <circle cx="45" cy="35" r="1.4" fill="#1f1d1a"/>
-      <path d="M37 41 Q40 43 43 41" fill="none" stroke="#a64b3c" stroke-width="1.2" stroke-linecap="round"/>
-    </svg>
-  `;
-}
-
 // 实战 Canvas 绘制水墨仙侠主角（带飘逸仙袍、呼吸动画、流派法器与仙带）
 export function drawHeroSprite(
   ctx: CanvasRenderingContext2D,
@@ -88,7 +31,11 @@ export function drawHeroSprite(
   time: number,
   invuln: boolean,
   hitFlash: boolean,
-  hasArtifact: boolean
+  hasArtifact: boolean,
+  motion?: Motion,
+  gender: '男' | '女' = '男',
+  death = 0,
+  gear?: Gear
 ): void {
   const pal = SCHOOL_PALETTE[school] || SCHOOL_PALETTE.sword;
   const bob = Math.sin(time * 6) * 2;
@@ -96,6 +43,13 @@ export function drawHeroSprite(
 
   ctx.save();
   ctx.translate(x, y);
+
+  if (death > 0) {
+    ctx.translate(0, 20);
+    drawActor(ctx, { school, gender, gear }, 70, time, motion, false, death);
+    ctx.restore();
+    return;
+  }
 
   // 脚下水墨八卦灵阵影
   ctx.beginPath();
@@ -144,6 +98,15 @@ export function drawHeroSprite(
     ctx.strokeStyle = '#b83b2a';
     ctx.lineWidth = 1.5;
     ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.translate(0, 20);
+  const painted = drawActor(ctx, { school, gender, gear }, 70, time, motion, hitFlash, death);
+  ctx.restore();
+  if (painted) {
+    ctx.restore();
+    return;
   }
 
   // 飘动仙带
@@ -238,6 +201,10 @@ export function drawHeroSprite(
   ctx.restore();
 }
 
+export function monsterSize(radius: number, actor: Actor): number {
+  return typeof actor === 'string' ? radius * 3.25 : Math.max(70, radius * 2.9);
+}
+
 // 实战 Canvas 绘制山海经妖兽与神兽 Boss 形象
 export function drawMonsterSprite(
   ctx: CanvasRenderingContext2D,
@@ -246,19 +213,13 @@ export function drawMonsterSprite(
   y: number,
   radius: number,
   time: number,
-  hitFlash: boolean
+  hitFlash: boolean,
+  actor: Actor,
+  motion: Motion
 ): void {
   const bob = Math.sin(time * (tpl.isBoss ? 3.5 : 5.5) + x) * (tpl.isBoss ? 3 : 2);
   ctx.save();
   ctx.translate(x, y);
-
-  // 阴影
-  ctx.beginPath();
-  ctx.ellipse(0, radius * 0.88, radius * 0.9, radius * 0.36, 0, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(31, 29, 26, 0.2)';
-  ctx.fill();
-
-  ctx.translate(0, bob);
 
   // Boss 专属旋转妖气神环
   if (tpl.isBoss) {
@@ -273,6 +234,16 @@ export function drawMonsterSprite(
     ctx.restore();
   }
 
+  ctx.save();
+  ctx.translate(0, radius * 0.9);
+  const painted = drawActor(ctx, actor, monsterSize(radius, actor), time, motion, hitFlash);
+  ctx.restore();
+  if (painted) {
+    ctx.restore();
+    return;
+  }
+
+  ctx.translate(0, bob);
   // 特殊形态装饰（双耳/双角/妖尾/羽翼）
   ctx.fillStyle = hitFlash ? '#fff' : tpl.color;
   ctx.strokeStyle = tpl.accentColor;
@@ -360,6 +331,16 @@ export function drawMonsterSprite(
   ctx.lineWidth = tpl.isBoss ? 3.5 : 2;
   ctx.strokeStyle = tpl.accentColor;
   ctx.stroke();
+
+  if (paintBeast(ctx, tpl.id, radius)) {
+    if (hitFlash) {
+      ctx.fillStyle = 'rgba(255,255,255,0.62)';
+      ctx.fill();
+    }
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
 
   // 凶悍妖目
   const eyeY = -radius * 0.16;

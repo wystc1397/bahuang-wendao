@@ -312,6 +312,8 @@ export interface MapNode {
   y: number;
   realmLevel: number;
   discovered: boolean;
+  frontier?: number;
+  speciesId?: string;
   cleared?: boolean;
   bossId?: string;
   sectId?: string;
@@ -335,6 +337,7 @@ export interface MonsterTemplate {
     | 'chaser'
     | 'ranged'
     | 'charger'
+    | 'frontier_lord'
     | 'boss_wuluo'
     | 'boss_dangkang'
     | 'boss_shanhui'

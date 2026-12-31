@@ -1,3 +1,6 @@
+import { syncFrontiers } from '../world/MapGenerator';
+import { playAscension } from './Ascension';
+import { portrait, skillArt, materialArt } from '../art/Atlas';
 import { AudioEngine } from '../core/AudioEngine';
 import { PwaManager } from '../core/PwaManager';
 import {
@@ -87,7 +90,7 @@ function renderSkillCardHtml(
     <div class="item-card rarity-${sk.rarity}">
       <div>
         <div class="i-head">
-          <span class="rarity-${sk.rarity}">【${RARITY_LABEL[sk.rarity]}】${sk.name}</span>
+          <span class="rarity-${sk.rarity}">${skillArt(sk.school)}【${RARITY_LABEL[sk.rarity]}】${sk.name}</span>
           <span class="tag-pill">${SLOT_NAME[sk.slot]}</span>
         </div>
         <div class="i-desc" style="margin:4px 0;">
@@ -153,6 +156,7 @@ export function openCharacterModal(
       body.innerHTML = `
         ${tabsHtml}
         <div class="stat-strip" style="margin-bottom:10px;">
+          ${portrait(save.equipped.attack?.school || 'sword', '男', 58)}
           <span><b>境界</b>：${getRealmDisplayName(save)}</span>
           <span><b>修为</b>：${save.exp} / ${maxExp}</span>
           <span><b>体力</b>：${stats.hp} / ${stats.maxHp}</span>
@@ -422,7 +426,7 @@ export function openCharacterModal(
                   <div class="item-card rarity-${m.rarity}">
                     <div>
                       <div class="i-head">
-                        <span class="rarity-${m.rarity}">${m.name}</span>
+                        <span class="rarity-${m.rarity}">${materialArt(entry.id)}${m.name}</span>
                         <span class="tag-pill">×${entry.count}</span>
                       </div>
                       <div class="i-desc" style="margin-top:4px;">${m.desc}</div>
@@ -500,7 +504,7 @@ export function openAlchemyModal(save: SaveData, onRefresh: () => void): void {
         <div class="item-card rarity-${outMat?.rarity || 'green'}">
           <div>
             <div class="i-head">
-              <span class="rarity-${outMat?.rarity || 'green'}">${rec.name}</span>
+              <span class="rarity-${outMat?.rarity || 'green'}">${materialArt(rec.outputMaterialId)}${rec.name}</span>
               <span class="tag-pill">${REALMS[rec.realmReq]?.name}可炼</span>
             </div>
             <div class="i-desc" style="margin:4px 0;">${rec.desc}</div>
@@ -608,7 +612,7 @@ export function openTownModal(save: SaveData, townName: string, onRefresh: () =>
             <div class="item-card rarity-${m.rarity}">
               <div>
                 <div class="i-head">
-                  <span class="rarity-${m.rarity}">${m.name}</span>
+                  <span class="rarity-${m.rarity}">${materialArt(entry.id)}${m.name}</span>
                   <span class="tag-pill">库存 ${entry.count}</span>
                 </div>
                 <div class="i-desc" style="margin-top:4px;">${m.desc}</div>
@@ -828,10 +832,16 @@ export function openBreakthroughModal(
   const maxExp = getCurrentMaxExp(save);
   const isReady = save.exp >= maxExp;
   const isMajor = save.subStage === 2;
+  const banner = `<div class="breakthrough-banner">
+    <strong>${getRealmDisplayName(save)}</strong>
+    <div class="breakthrough-track"><i style="width:${Math.min(100, 100 * save.exp / maxExp)}%"></i></div>
+    修为 · ${save.exp} / ${maxExp}
+  </div>`;
 
   if (!isReady) {
     body.innerHTML = `
-      <p style="font-size:14px;">当前修为 <b>${save.exp} / ${maxExp}</b>，尚未达到【${getRealmDisplayName(save)}】圆满，请前往灵脉打坐、炼丹服药或斩妖历练。</p>
+      ${banner}
+      <p>还需 ${maxExp - save.exp} 点修为。可前往灵脉打坐、炼丹服药或斩妖历练。</p>
     `;
     return;
   }
@@ -839,6 +849,7 @@ export function openBreakthroughModal(
   if (!isMajor) {
     const nextName = realm.subNames[save.subStage + 1];
     body.innerHTML = `
+      ${banner}
       <p style="font-size:14px;line-height:1.6;">修为已圆满！可直接冲击小境界 <b>【${nextName}】</b>，全属性将显著提升并恢复状态。</p>
       <button class="ink-btn primary" data-go>立即冲关突破</button>
     `;
@@ -850,9 +861,9 @@ export function openBreakthroughModal(
       AudioEngine.playBreakthrough();
       addLog(save, `闭关冲关成功，晋升至【${getRealmDisplayName(save)}】！`);
       SaveManager.save(save);
-      showToast(`恭喜突破至【${getRealmDisplayName(save)}】！`, 3000);
       backdrop.remove();
       onDone();
+      playAscension(save);
     });
     return;
   }
@@ -875,71 +886,14 @@ export function openBreakthroughModal(
   const canNormal = owned >= req.count;
   const canHeaven = canNormal && dewOwned >= 1;
 
-  const showDestinyPicker = (qualityLabel: string, bonusPct: number) => {
-    save.realmIndex += 1;
-    save.subStage = 0;
-    save.exp = 0;
-    save.breakthroughBonusPct += bonusPct;
-    save.hpRatio = 1;
-    save.mpRatio = 1;
-    AudioEngine.playBreakthrough();
-
-    const choices = rollDestinies(save.destinies);
-    if (choices.length === 0) {
-      addLog(save, `突破至【${qualityLabel}${nextRealm.name}境】！`);
-      SaveManager.save(save);
-      showToast(`恭喜突破至【${qualityLabel}${nextRealm.name}境】！`, 3400);
-      backdrop.remove();
-      onDone();
-      return;
-    }
-
-    body.innerHTML = `
-      <div style="text-align:center;margin-bottom:8px;">
-        <h3 style="margin:0;color:var(--vermilion);">天劫已过 · 成就【${qualityLabel}${nextRealm.name}】！</h3>
-        <p style="margin:4px 0 0;font-size:12px;color:var(--ink-soft);">天地法则震荡，请选择一条「逆天改命」词条伴你仙途：</p>
-      </div>
-      <div class="destiny-grid">
-        ${choices
-          .map(
-            (d) => `
-          <div class="destiny-card" data-pick-destiny="${d.id}">
-            <div>
-              <h3>${d.name}</h3>
-              <span class="tag-pill" style="margin:4px 0 6px;">${d.tag}</span>
-              <p>${d.desc}</p>
-            </div>
-            <button class="ink-btn primary">择此天命</button>
-          </div>
-        `
-          )
-          .join('')}
-      </div>
-    `;
-    body.querySelectorAll('[data-pick-destiny]').forEach((el) => {
-      el.addEventListener('click', () => {
-        const id = el.getAttribute('data-pick-destiny')!;
-        const picked = DESTINY_TRAITS.find((x) => x.id === id);
-        if (picked) {
-          save.destinies.push(picked.id);
-          addLog(save, `突破至【${qualityLabel}${nextRealm.name}】，习得逆天改命【${picked.name}】！`);
-          showToast(`习得逆天改命【${picked.name}】！`, 3400);
-        }
-        AudioEngine.playClick();
-        SaveManager.save(save);
-        backdrop.remove();
-        onDone();
-      });
-    });
-  };
-
   body.innerHTML = `
+    ${banner}
     <p style="font-size:14px;line-height:1.6;">
-      即将由 <b>${getRealmDisplayName(save)}</b> 突破至大境界 <b>【${nextRealm.name}境】</b>！
+      冲击 <b>【${nextRealm.name}境】</b>，渡劫成功后可选择逆天改命。
     </p>
     <div class="item-card" style="margin-bottom:10px;">
       <div class="i-head">
-        <span>必需突破材料：${mat.name}</span>
+        <span>${materialArt(req.materialId)}${mat.name}</span>
         <span style="color:${canNormal ? 'var(--jade)' : 'var(--vermilion)'};">拥有 ${owned} / ${req.count}</span>
       </div>
       <div class="i-desc">${mat.desc}</div>
@@ -963,7 +917,8 @@ export function openBreakthroughModal(
       onStartTribulation(nextRealm.name, '地道', 0.04);
       return;
     }
-    showDestinyPicker('地道', 0.04);
+    backdrop.remove();
+    openDestinyPickerModal(save, '地道', 0.04, onDone);
   });
   body.querySelector('[data-bt-heaven]')?.addEventListener('click', () => {
     if (!canHeaven) return;
@@ -975,7 +930,8 @@ export function openBreakthroughModal(
       onStartTribulation(nextRealm.name, '天道', 0.16);
       return;
     }
-    showDestinyPicker('天道', 0.16);
+    backdrop.remove();
+    openDestinyPickerModal(save, '天道', 0.16, onDone);
   });
 }
 
@@ -992,6 +948,7 @@ export function openDestinyPickerModal(
     return;
   }
   save.realmIndex += 1;
+  syncFrontiers(save.mapNodes, save.realmIndex);
   save.subStage = 0;
   save.exp = 0;
   save.breakthroughBonusPct += bonusPct;
@@ -1003,8 +960,8 @@ export function openDestinyPickerModal(
   if (choices.length === 0) {
     addLog(save, `渡劫成功，晋升【${qualityLabel}${nextRealm.name}境】！`);
     SaveManager.save(save);
-    showToast(`恭喜渡劫突破至【${qualityLabel}${nextRealm.name}境】！`, 3400);
     onDone();
+    playAscension(save, qualityLabel);
     return;
   }
 
@@ -1031,6 +988,7 @@ export function openDestinyPickerModal(
         .join('')}
     </div>
   `;
+  playAscension(save, qualityLabel);
   body.querySelectorAll('[data-pick-destiny]').forEach((el) => {
     el.addEventListener('click', () => {
       const id = el.getAttribute('data-pick-destiny')!;

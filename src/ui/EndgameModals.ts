@@ -1,3 +1,5 @@
+import { FRONTIERS, frontierBoss, frontierPool } from '../data/frontier';
+import { beastArt } from '../art/Atlas';
 import { createArtifactSvg } from '../art/Sprites';
 import { AudioEngine } from '../core/AudioEngine';
 import { addLog } from '../core/GameState';
@@ -113,20 +115,30 @@ const ACHIEVEMENTS: AchievementDef[] = [
 
 export function openCodexAndAchievementModal(save: SaveData, onRefresh: () => void): void {
   const { body } = createModal('八荒全图鉴 · 成就殿堂', onRefresh);
-  let tab: 'ach' | 'artifact' | 'boss' | 'destiny' = 'ach';
+  let province = 0;
+  let tab: 'mob' | 'ach' | 'artifact' | 'boss' | 'destiny' = 'ach';
 
   const render = () => {
     const claimed = save.claimedAchievements || [];
     const ownedArts = save.ownedArtifacts || [];
     const defeatedBosses = save.defeatedBosses || [];
-    const bosses = Object.values(MONSTERS).filter((m) => m.isBoss);
+    const bosses = [
+      ...FRONTIERS.map((_, i) => frontierBoss(i, save.realmIndex)),
+      ...Object.values(MONSTERS).filter(m => m.isBoss),
+    ];
+    const groups = [
+      ...FRONTIERS.map((area,i) => ({ name: area.name, mobs: frontierPool(i, save.realmIndex) })),
+      { name: '中土五州', mobs: Object.values(MONSTERS).filter(m => !m.isBoss) },
+    ];
+    const mobCount = groups.reduce((sum, group) => sum + group.mobs.length, 0);
 
     const header = `
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
         <div class="tabs" style="margin:0;border:none;padding:0;flex-wrap:wrap;">
           <button class="tab-btn ${tab === 'ach' ? 'active' : ''}" data-ctab="ach">成就领玉 (${claimed.length}/${ACHIEVEMENTS.length})</button>
           <button class="tab-btn ${tab === 'artifact' ? 'active' : ''}" data-ctab="artifact">法宝图鉴 (${ownedArts.length}/${GACHA_ARTIFACTS.length})</button>
-          <button class="tab-btn ${tab === 'boss' ? 'active' : ''}" data-ctab="boss">神兽图鉴 (${defeatedBosses.length}/${bosses.length})</button>
+          <button class="tab-btn ${tab === 'boss' ? 'active' : ''}" data-ctab="boss">神兽图鉴 (${bosses.filter(b => defeatedBosses.includes(b.id)).length}/${bosses.length})</button>
+          <button class="tab-btn ${tab === 'mob' ? 'active' : ''}" data-ctab="mob">妖兽图鉴 (${mobCount})</button>
           <button class="tab-btn ${tab === 'destiny' ? 'active' : ''}" data-ctab="destiny">天命图鉴 (${save.destinies.length}/${DESTINY_TRAITS.length})</button>
         </div>
         <span class="tag-pill">仙缘玉：<b>${save.immortalJade || 0}</b></span>
@@ -184,14 +196,41 @@ export function openCodexAndAchievementModal(save: SaveData, onRefresh: () => vo
         `;
       }).join('');
       body.innerHTML = `${header}<div class="list-grid">${cards}</div>`;
+    } else if (tab === 'mob') {
+      const active = groups[province];
+      body.innerHTML = `${header}
+        <div class="region-picker bestiary-tabs">
+          ${groups.map((group, i) => `<button data-province="${i}" aria-pressed="${province === i}">${group.name} · ${group.mobs.length}</button>`).join('')}
+        </div>
+        <div class="bestiary">
+          ${active.mobs.map(m => `<div class="item-card">
+            ${beastArt(m.id, 82)}
+            <strong>${m.name}</strong>
+            <small>${m.behavior === 'charger' ? '冲锋' : m.behavior === 'ranged' ? '远攻' : '近战'} · 体力 ${m.hp}</small>
+          </div>`).join('')}
+        </div>`;
+      body.querySelectorAll<HTMLButtonElement>('[data-province]').forEach(btn => {
+        btn.onclick = () => { province = Number(btn.dataset.province); render(); };
+      });
     } else if (tab === 'boss') {
       const cards = bosses
         .map((b) => {
           const met = defeatedBosses.includes(b.id);
+          const lord = FRONTIERS.find(f => f.boss.id === b.id)?.boss;
+          if (lord) return `
+            <article class="item-card lord-entry">
+              ${beastArt(b.id, 108)}
+              <div>
+                <div class="i-head">${b.name}<span class="tag-pill">${met ? '已讨伐' : '未击败'}</span></div>
+                <div class="i-desc">${b.title} · 随境</div>
+                <strong style="color:${lord.color}">${lord.skills.join(' · ')}</strong>
+                <div class="i-desc">${lord.hint}</div>
+              </div>
+            </article>`;
           return `
-            <div class="item-card" style="opacity:${met ? 1 : 0.55};">
+            <div class="item-card" style="border-color:${met ? b.accentColor : 'var(--ink-faint)'};">
               <div class="i-head">
-                <span>${b.name}</span>
+                <span>${beastArt(b.id)}${b.name}</span>
                 <span class="tag-pill">${met ? '已讨伐' : '未击败'}</span>
               </div>
               <div class="i-desc">${b.title || ''} · 血量 ${b.hp}</div>

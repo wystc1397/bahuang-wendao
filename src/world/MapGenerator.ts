@@ -1,9 +1,14 @@
 import { MapNode } from '../types/game';
 
-export const WORLD_WIDTH = 4600;
+import { FRONTIERS } from '../data/frontier';
+
+export const REGION_WIDTH = 920;
+export const ORIGINAL_REGIONS = ['永宁州','华封州','云陌州','慕仙洲','赤幽州'];
+export const REGIONS = [...ORIGINAL_REGIONS, ...FRONTIERS.map(area => area.name)];
+export const WORLD_WIDTH = REGION_WIDTH * REGIONS.length;
 export const WORLD_HEIGHT = 1040;
 
-export function generateYongningMap(): MapNode[] {
+export function generateYongningMap(realm = 0): MapNode[] {
   return [
     // ==================== 一、永宁州（x: 0..920，炼气~筑基） ====================
     {
@@ -650,5 +655,41 @@ export function generateYongningMap(): MapNode[] {
       desc: '登仙圆满终极挑战！【帝江混沌】盘踞于鸿蒙裂隙，击败必得天道玄露！',
       rewardHint: '隐藏终极 Boss：帝江混沌',
     },
+    ...frontierNodes(realm),
   ];
+}
+
+function frontierNodes(realm: number): MapNode[] {
+  const nodes: MapNode[] = [];
+  FRONTIERS.forEach((area, frontier) => {
+    const offset = (ORIGINAL_REGIONS.length + frontier) * REGION_WIDTH;
+    function add(type: MapNode['type'], key: string, name: string, x: number, y: number,
+                 desc: string, speciesId?: string) {
+      nodes.push({ id: key + '_frontier_' + frontier, name, x: offset + (frontier % 2 ? REGION_WIDTH - x : x), y: frontier >= 2 ? WORLD_HEIGHT - y : y,
+        discovered: true, type, realmLevel: realm, frontier, speciesId, desc: area.name + ' · ' + desc });
+    }
+    add('town', 'town', area.town, 180, 495, area.land + '的商旅重镇，可交易、拍卖或休整。');
+    add('spirit_vein', 'vein', area.vein, 380, 748, '灵气随修为凝聚，适宜闭关吐纳。');
+    add('adventure', 'adv', area.event, 755, 755, '散修相聚之处，每月可探查一次机缘。');
+    const sites = [[150,215],[485,440],[735,205]];
+    area.species.forEach(([id,name,lair], i) => {
+      const [x,y] = sites[i];
+      add('beast_lair', 'lair_' + id, lair, x, y, name + '盘踞于此，妖群随当前境界变化。', id);
+    });
+    add('secret_realm', 'secret', area.secret, 735, 490, '本洲群妖守卫，妖王实力随当前境界变化。');
+  });
+  syncFrontiers(nodes, realm);
+  return nodes;
+}
+
+export function syncFrontiers(nodes: MapNode[], realm: number) {
+  for (const node of nodes) {
+    if (node.frontier === undefined) continue;
+    node.realmLevel = realm;
+    if (node.type === 'secret_realm') {
+      const boss = FRONTIERS[node.frontier].boss;
+      node.bossId = boss.id;
+      node.rewardHint = boss.name + ' · ' + boss.skills.join(' / ');
+    }
+  }
 }

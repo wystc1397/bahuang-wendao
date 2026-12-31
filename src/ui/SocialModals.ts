@@ -1,4 +1,4 @@
-import { createCultivatorSvg } from '../art/Sprites';
+import { portrait, sectArt } from '../art/Atlas';
 import { AudioEngine } from '../core/AudioEngine';
 import {
   addLog,
@@ -80,6 +80,7 @@ export function openSectModal(
       const joinedOther = sectState.sectId ? SECTS.find((s) => s.id === sectState.sectId)?.name : null;
       const masterNpc = sectMembers.find((m) => m.sectRank === 'master');
       body.innerHTML = `
+        <div class="sect-banner">${sectArt(sectDef.id)}</div>
         <div class="item-card" style="padding:14px;">
           <h3 style="margin:0 0 6px;color:${sectDef.color};">${sectDef.name}（${sectDef.region} · 在籍弟子 ${sectMembers.length} 人）</h3>
           <p class="i-desc" style="font-size:13px;">${sectDef.desc}</p>
@@ -112,6 +113,7 @@ export function openSectModal(
     }
 
     const header = `
+      ${tab === 'hall' ? `<div class="sect-banner">${sectArt(sectDef.id)}</div>` : ''}
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:10px;">
         <div class="tabs" style="margin:0;border:none;padding:0;flex-wrap:wrap;">
           <button class="tab-btn ${tab === 'hall' ? 'active' : ''}" data-tab="hall">议事大殿</button>
@@ -214,7 +216,7 @@ export function openSectModal(
           return `
             <div class="item-card">
               <div style="display:flex;gap:8px;align-items:center;">
-                ${createCultivatorSvg(m.school, m.gender, 38)}
+                ${portrait(m.school, m.gender, 38)}
                 <div style="flex:1;min-width:0;">
                   <div class="i-head">
                     <span>${m.name}</span>
@@ -556,7 +558,7 @@ export function openSocialModal(
           return `
             <div class="item-card" style="padding:12px;margin-bottom:12px;border-color:var(--vermilion);">
               <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px;">
-                ${createCultivatorSvg(activeNpc.school, activeNpc.gender, 56)}
+                ${portrait(activeNpc.school, activeNpc.gender, 56)}
                 <div style="flex:1;">
                   <div class="i-head">
                     <span style="font-size:15px;">${activeNpc.name}（${activeNpc.gender} · ${activeNpc.personality}）</span>
@@ -617,7 +619,7 @@ export function openSocialModal(
               return `
                 <div class="item-card" style="cursor:pointer;" data-pick-npc="${n.id}">
                   <div style="display:flex;gap:8px;align-items:center;">
-                    ${createCultivatorSvg(n.school, n.gender, 38)}
+                    ${portrait(n.school, n.gender, 38)}
                     <div style="flex:1;min-width:0;">
                       <div class="i-head">
                         <span>${n.name} <small style="color:var(--ink-soft);">(${n.personality})</small></span>

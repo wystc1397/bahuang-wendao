@@ -1,5 +1,6 @@
 import './styles/ink.css';
-import { createCultivatorSvg } from './art/Sprites';
+import './styles/cultivation.css';
+import { portrait, skillArt, beastArt, sectArt, gemArt } from './art/Atlas';
 import { CombatConfig, CombatEngine, CombatHudSnapshot, CombatResult } from './combat/CombatEngine';
 import { AudioEngine } from './core/AudioEngine';
 import { PwaManager } from './core/PwaManager';
@@ -65,7 +66,7 @@ function cleanupViews(): void {
 }
 
 // ==========================================
-// 1. 标题与创角抽先天气运界面（六大流派）
+// 1. 标题与创角抽先天气运界面（十二流派）
 // ==========================================
 function renderTitleScreen(): void {
   cleanupViews();
@@ -125,7 +126,7 @@ function renderTitleScreen(): void {
     const schoolBtns = schools
       .map(
         (sc) =>
-          `<button class="ink-btn ${chosenSchool === sc.id ? 'primary' : ''}" style="padding:5px 9px;font-size:12px;" data-school="${sc.id}">${sc.label}</button>`
+          `<button class="ink-btn ${chosenSchool === sc.id ? 'primary' : ''}" style="padding:5px 9px;font-size:12px;" data-school="${sc.id}" aria-pressed="${chosenSchool === sc.id}">${skillArt(sc.id, 34)}${sc.label}</button>`
       )
       .join('');
 
@@ -133,17 +134,15 @@ function renderTitleScreen(): void {
       <div class="screen title-screen">
         <div class="title-layout">
           <div class="title-left">
+            ${sectArt('sect_qingyun')}
             <div>
               <div class="game-logo">
                 <div class="seal-badge" style="margin:0;width:48px;height:48px;font-size:26px;">道</div>
                 <div>
                   <h1>八荒问道</h1>
-                  <div class="sub">完整版 · 全十境/六流派/宗门社交</div>
+                  <div class="sub">十重境界 · 十二流派</div>
                 </div>
               </div>
-              <p style="font-size:12px;color:var(--ink-soft);line-height:1.5;margin:8px 0;">
-                含十重境界、六大流派、参悟炼丹法宝、宗门晋升至宗主、活 NPC 社交双修仇杀与拍卖会！
-              </p>
             </div>
             <div style="display:flex;flex-direction:column;gap:6px;">
               <div style="font-size:12px;font-weight:700;">已有存档</div>
@@ -154,21 +153,17 @@ function renderTitleScreen(): void {
           <div class="title-right">
             <div>
               <div class="hero-preview-box">
-                ${createCultivatorSvg(chosenSchool, '男', 54)}
+                ${portrait(chosenSchool, '男', 116)}
                 <div style="flex:1;">
                   <div class="form-row" style="margin-bottom:6px;">
                     <label style="font-size:13px;font-weight:700;">道号</label>
-                    <input class="ink-input" id="inp-name" value="${daoName}" maxlength="10" placeholder="输入道号" />
-                    <button class="ink-btn" id="btn-reroll">重掷气运</button>
+                    <input class="ink-input" id="inp-name"  maxlength="10" placeholder="输入道号" />
                   </div>
-                  <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center;">
-                    <span style="font-size:12px;font-weight:700;">流派</span>
-                    ${schoolBtns}
-                  </div>
+                  <div class="chosen-path">${schools.find(sc => sc.id === chosenSchool)?.label}</div>
                 </div>
               </div>
-
-              <div style="font-size:12px;color:var(--ink-soft);">先天气运（可无限重掷，寻得红紫神命）：</div>
+              <div class="school-grid">${schoolBtns}</div>
+              <div class="trait-head">先天气运<button class="ink-btn" id="btn-reroll">重掷气运</button></div>
               <div class="trait-grid">${traitsHtml}</div>
             </div>
 
@@ -191,6 +186,7 @@ function renderTitleScreen(): void {
     `;
 
     const nameInput = document.getElementById('inp-name') as HTMLInputElement;
+    nameInput.value = daoName;
     nameInput?.addEventListener('input', () => {
       daoName = nameInput.value;
     });
@@ -326,7 +322,7 @@ function renderWorldScreen(): void {
       const mainSchool = s.equipped.attack?.school || 'sword';
       pHud.innerHTML = `
         <div class="hud-hero-row">
-          ${createCultivatorSvg(mainSchool, '男', 42)}
+          ${portrait(mainSchool, '男', 42)}
           <div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <b style="font-size:14px;">${s.name}</b>
@@ -397,7 +393,7 @@ function renderWorldScreen(): void {
       } else if (selectedNode.type === 'spirit_vein') {
         actionBtn = `<button class="ink-btn jade" data-cultivate>灵脉打坐修炼（耗时 8 日）</button>`;
       } else if (selectedNode.type === 'beast_lair') {
-        actionBtn = `<button class="ink-btn primary" data-fight-lair>入林斩妖（3关连战 · 含Boss）</button>`;
+        actionBtn = `<button class="ink-btn primary" data-fight-lair>入巢斩妖（3关连战 · 含Boss）</button>`;
       } else if (selectedNode.type === 'secret_realm') {
         actionBtn = `<button class="ink-btn primary" data-fight-boss>闯山海秘境（4关递进 · 终极妖王）</button>`;
       } else if (selectedNode.type === 'adventure') {
@@ -407,7 +403,8 @@ function renderWorldScreen(): void {
       }
 
       insp.innerHTML = `
-        <h3>${selectedNode.name} <span class="tag-pill">${realmLabel}区</span></h3>
+        ${selectedNode.sectId ? sectArt(selectedNode.sectId) : ''}
+        <h3>${selectedNode.bossId || selectedNode.speciesId ? beastArt(selectedNode.bossId || selectedNode.speciesId!, 42) : ''}${selectedNode.name} <span class="tag-pill">${realmLabel}${selectedNode.frontier === undefined ? "区" : " · 随境"}</span></h3>
         <p>${selectedNode.desc}</p>
         ${selectedNode.rewardHint ? `<p style="color:var(--vermilion);font-weight:600;margin-bottom:8px;">✦ ${selectedNode.rewardHint}</p>` : ''}
         <div style="display:flex;gap:8px;justify-content:flex-end;">${actionBtn}</div>
@@ -466,7 +463,9 @@ function renderWorldScreen(): void {
         if (!selectedNode) return;
         AudioEngine.playClick();
         startCombat({
-          realmLevel: selectedNode.realmLevel,
+          realmLevel: selectedNode.frontier === undefined ? selectedNode.realmLevel : s.realmIndex,
+          frontier: selectedNode.frontier,
+          speciesId: selectedNode.speciesId,
           totalStages: 3,
           waveCount: 2,
           title: selectedNode.name,
@@ -477,7 +476,9 @@ function renderWorldScreen(): void {
         if (!selectedNode) return;
         AudioEngine.playClick();
         startCombat({
-          realmLevel: selectedNode.realmLevel,
+          realmLevel: selectedNode.frontier === undefined ? selectedNode.realmLevel : s.realmIndex,
+          frontier: selectedNode.frontier,
+          speciesId: selectedNode.speciesId,
           totalStages: 4,
           finalBossId: selectedNode.bossId,
           title: selectedNode.name,
@@ -511,6 +512,7 @@ function renderWorldScreen(): void {
         title: npc.title,
         realmIndex: npc.realmIndex,
         school: npc.school,
+        gender: npc.gender,
         lethal,
       },
     });
@@ -526,6 +528,7 @@ function renderWorldScreen(): void {
         title: npc.title,
         realmIndex: npc.realmIndex,
         school: npc.school,
+        gender: npc.gender,
         lethal: false,
         seizeRank,
       },
@@ -554,9 +557,10 @@ function renderWorldScreen(): void {
           title: e.title,
           realmIndex: e.realmIndex,
           school: e.school,
+          gender: e.gender,
           isMaster: i === 0,
         })),
-        allies: allyNpcs.map((a) => ({ name: a.name, school: a.school, realmIndex: a.realmIndex })),
+        allies: allyNpcs.map((a) => ({ name: a.name, school: a.school, gender: a.gender, realmIndex: a.realmIndex })),
       },
     });
   };
@@ -758,21 +762,25 @@ function startCombat(config: CombatConfig): void {
             <button class="potion-btn" id="btn-mp-pill">蓝丹<span class="p-cnt" id="cnt-mp-pill">0</span></button>
           </div>
           <button class="skill-btn ultimate" id="btn-ult">
+            ${save.equipped.ultimate ? skillArt(save.equipped.ultimate.school) : ''}
             <span>${ultName.slice(0, 4)}</span>
             <span class="s-sub" id="ult-sub">0/8</span>
             <div class="cd-mask" id="cd-ult" style="display:none;"></div>
           </button>
           <button class="skill-btn motion" id="btn-motion">
+            ${save.equipped.motion ? skillArt(save.equipped.motion.school) : ''}
             <span>${moName.slice(0, 3)}</span>
             <span class="s-sub">身法</span>
             <div class="cd-mask" id="cd-motion" style="display:none;"></div>
           </button>
           <button class="skill-btn special" id="btn-special">
+            ${save.equipped.special ? skillArt(save.equipped.special.school) : ''}
             <span>${spName.slice(0, 3)}</span>
             <span class="s-sub">绝技</span>
             <div class="cd-mask" id="cd-special" style="display:none;"></div>
           </button>
           <button class="skill-btn attack" id="btn-attack">
+            ${save.equipped.attack ? skillArt(save.equipped.attack.school) : ''}
             <span>${atkName.slice(0, 3)}</span>
             <span class="s-sub">按住连发</span>
           </button>
@@ -805,7 +813,7 @@ function startCombat(config: CombatConfig): void {
   const onHudUpdate = (hud: CombatHudSnapshot) => {
     pHud.innerHTML = `
       <div class="hud-hero-row">
-        ${createCultivatorSvg(heroSchool, '男', 36)}
+        ${portrait(heroSchool, '男', 36)}
         <div>
           <div class="bar-wrap" style="margin:0;">
             <span>体</span>
@@ -840,6 +848,7 @@ function startCombat(config: CombatConfig): void {
         : `${hud.domainName?.slice(0, 4) || '法则领域'}`;
     }
     waveEl.textContent = hud.waveText;
+    waveEl.closest('.hud-top')?.classList.toggle('has-boss', Boolean(hud.bossName && hud.bossMaxHp));
     if (btnNextStage) {
       btnNextStage.style.display = hud.portalReady ? 'inline-flex' : 'none';
       if (hud.portalLabel) btnNextStage.textContent = `✦ ${hud.portalLabel}`;
@@ -993,7 +1002,7 @@ function startCombat(config: CombatConfig): void {
             ◆ 宝石掉落：${res.droppedGems
               .map((gm) => {
                 const def = GEM_DEFS[gm.color];
-                return `<span style="color:${def.hex};margin-right:6px;">${GEM_TIER_NAMES[gm.tier]}·${def.name.slice(0, 2)}</span>`;
+                return `<span style="color:${def.hex};margin-right:6px;">${gemArt(gm.color)}${GEM_TIER_NAMES[gm.tier]}·${def.name.slice(0, 2)}</span>`;
               })
               .join('')}
           </div>`
