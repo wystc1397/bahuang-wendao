@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { artwork, cachedCount } from './ArtCache';
 // 自动收集 src/art 下所有 WebP 美术图集，在进入标题界面前展示真实加载进度
 const ART_GLOB = import.meta.glob('./**/*.webp', {
   eager: true,
@@ -30,36 +31,41 @@ export function artImage(path: string): HTMLImageElement {
   return asset.image;
 }
 
-function loadImage(asset: Asset, retry: boolean): Promise<boolean> {
+const cssName = (path: string) => '--art-' + path.split('/').pop()!.replace('.webp', '');
+// CSS and Canvas share a single decoded source, including during early entry.
+for (const { path } of assets) document.documentElement.style.setProperty(cssName(path), 'none');
+
+let loading = false;
+export async function refreshArtStatus() {
+  const el = document.querySelector<HTMLElement>('[data-art-cache]');
+  if (!el) return;
+  const count = await cachedCount(assets.map(a => a.url));
+  const total = assets.length;
+  el.textContent = count === null ? '美术资源 · 本地缓存不可用'
+    : `美术资源已缓存 ${count}/${total} · ${count === total ? '图集齐全' :
+      loading ? '正在补图' : navigator.onLine ? '缓存未完成' : '等待联网'}`;
+  el.style.color = count === total ? 'var(--jade)' : 'var(--ink)';
+}
+
+async function loadImage(asset: Asset, retry: boolean) {
   const { image, url, path } = asset;
-  const source = new URL(url, document.baseURI);
-  // A distinct request bypasses a broken entry in both old and new workers.
-  if (retry) source.searchParams.set('art-retry', String(Date.now()));
-  return new Promise(resolve => {
-    let settled = false;
-    const finish = (ok: boolean) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      image.onload = image.onerror = null;
-      asset.ready = ok && image.naturalWidth > 0;
-      if (asset.ready && retry) {
-        const name = path.split('/').pop()!.replace('.webp', '');
-        document.documentElement.style.setProperty('--art-' + name, `url("${source.href}")`);
-      }
-      resolve(asset.ready);
-    };
-    const timer = window.setTimeout(() => {
-      finish(false);
-      image.removeAttribute('src');
-    }, 180000);
-    image.onerror = () => finish(false);
-    image.onload = () => {
-      if (image.decode) image.decode().then(() => finish(true), () => finish(false));
-      else finish(true);
-    };
-    image.src = source.href;
-  });
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 180000);
+  let src = '';
+  try {
+    const blob = await artwork(new URL(url, document.baseURI), path, retry, controller.signal);
+    src = URL.createObjectURL(blob);
+    image.src = src;
+    await image.decode();
+    asset.ready = image.naturalWidth > 0;
+    if (asset.ready) document.documentElement.style.setProperty(cssName(path), `url("${src}")`);
+  } catch {
+    asset.ready = false;
+  } finally {
+    if (!asset.ready && src) URL.revokeObjectURL(src);
+    clearTimeout(timer);
+    void refreshArtStatus();
+  }
 }
 
 export async function preloadGameAssets(onReadyToRender: () => void) {
@@ -71,7 +77,7 @@ export async function preloadGameAssets(onReadyToRender: () => void) {
   const total = assets.length;
   const missing = () => assets.filter(a => !a.ready);
   let entered = false;
-  let loading = false;
+
 
   function progress(message?: string) {
     const loaded = total - missing().length;
@@ -117,6 +123,7 @@ export async function preloadGameAssets(onReadyToRender: () => void) {
     if (missing().length && (!first || navigator.onLine)) await batch(true);
     window.clearTimeout(slow);
     loading = false;
+    void refreshArtStatus();
     const failed = missing();
     if (!failed.length) {
       window.removeEventListener('online', retry);

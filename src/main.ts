@@ -1139,4 +1139,5 @@ function startCombat(config: CombatConfig): void {
   });
 }
 
-PwaManager.init(preloadGameAssets(renderTitleScreen));
+PwaManager.init();
+void preloadGameAssets(renderTitleScreen);

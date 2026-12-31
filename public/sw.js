@@ -19,14 +19,41 @@ function fetchAsset(request, cache) {
   return fetch(request, { cache, integrity: ART_INTEGRITY[key] || '' });
 }
 
-// Only activate a new version after all of its artwork and code are available.
+const ART_CACHE = 'bahuang-art-v1';
+
+// During upgrades, reuse existing content-hashed URLs, including legacy shell entries.
+async function prepareArt(url) {
+  const key = new URL(url, self.registration.scope).href;
+  const save = async () => {
+    const store = await caches.open(ART_CACHE);
+    if (await store.match(key)) return;
+    const legacy = await caches.match(key);
+    if (legacy) {
+      const bytes = await legacy.clone().arrayBuffer();
+      const hash = await crypto.subtle.digest('SHA-256', bytes);
+      if ('sha256-' + btoa(String.fromCharCode(...new Uint8Array(hash))) === ART_INTEGRITY[url]) {
+        return store.put(key, legacy);
+      }
+    }
+    const response = await fetchAsset(url, 'default');
+    if (!response.ok) throw new Error('无法缓存图集 ' + url);
+    await store.put(key, response);
+  };
+  return navigator.locks ? navigator.locks.request(key, save) : save();
+}
+
 async function installAssets() {
   const cache = await caches.open(CACHE_NAME);
   const queue = [...PRECACHE_URLS];
   async function worker() {
     for (let url = queue.shift(); url; url = queue.shift()) {
-      const response = await fetchAsset(url, ART_INTEGRITY[url] ? 'default' : 'reload');
-      if (!response.ok || (url.endsWith('.webp') && !response.headers.get('content-type')?.startsWith('image/'))) {
+      if (ART_INTEGRITY[url]) {
+        // First visit streams art from the page independently of shell installation.
+        if (self.registration.active) await prepareArt(url);
+        continue;
+      }
+      const response = await fetchAsset(url, 'reload');
+      if (!response.ok) {
         throw new Error('无法缓存游戏资源 ' + url);
       }
       await cache.put(url, response);
@@ -54,6 +81,13 @@ self.addEventListener('activate', (event) => {
             .map((k) => caches.delete(k))
         )
       )
+      .then(async () => {
+        const store = await caches.open(ART_CACHE);
+        const current = new Set(Object.keys(ART_INTEGRITY).map(url => new URL(url, self.registration.scope).href));
+        for (const req of await store.keys()) {
+          if (req.url.startsWith(self.registration.scope) && !current.has(req.url)) await store.delete(req);
+        }
+      })
       .then(() => self.clients.claim())
   );
 });
@@ -94,19 +128,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // A repair must bypass both HTTP and worker caches, then replace the original URL.
-  if (url.pathname.endsWith('.webp') && url.searchParams.has('art-retry')) {
-    event.respondWith((async () => {
-      const res = await fetchAsset(req, 'no-store');
-      if (res.ok && res.headers.get('content-type')?.startsWith('image/')) {
-        url.searchParams.delete('art-retry');
-        const copy = res.clone();
-        await caches.open(CACHE_NAME).then(cache => cache.put(url.href, copy)).catch(() => {});
-      }
-      return res;
-    })());
-    return;
-  }
+  // The page reads and verifies art directly. Never duplicate it in the shell.
+  if (url.pathname.endsWith('.webp')) return;
 
   // 带内容哈希的构建产物 (/assets/*)：缓存优先，零延迟秒开
   if (url.pathname.includes('/assets/')) {

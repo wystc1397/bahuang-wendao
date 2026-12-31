@@ -1,3 +1,4 @@
+import { refreshArtStatus } from '../art/Preloader';
 import { syncFrontiers } from '../world/MapGenerator';
 import { playAscension } from './Ascension';
 import { portrait, skillArt, materialArt } from '../art/Atlas';
@@ -1024,7 +1025,8 @@ export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onI
           <strong>PWA 离线应用</strong> ·
           <span>${PwaManager.isStandalone ? '独立桌面 App 模式' : '浏览器模式'}</span> ·
           <span style="color:${PwaManager.isOnline ? 'var(--jade)' : 'var(--vermilion)'};">${PwaManager.isOnline ? '在线' : '离线运行中'}</span>
-          ${PwaManager.offlineReady ? ' · <span style="color:var(--jade);">离线缓存就绪</span>' : ''}
+          ${PwaManager.offlineReady ? ' · <span style="color:var(--jade);">程序已缓存</span>' : ''}
+          <div data-art-cache role="status">正在检查美术资源…</div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           ${
@@ -1045,6 +1047,7 @@ export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onI
       </div>
     `;
 
+    void refreshArtStatus();
     body.querySelector('[data-bgm]')?.addEventListener('click', () => {
       AudioEngine.toggleBgm();
       render();

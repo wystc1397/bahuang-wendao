@@ -1,12 +1,16 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig, Plugin } from 'vite';
 
-/**
- * 构建期自动生成全量离线预缓存清单与版本哈希并注入 dist/sw.js，
- * 让 iOS / Android PWA 在首次打开后即可实现 100% 断网离线秒开。
- */
+// The page validates cached bytes even before a service worker takes control.
+const artRoot = resolve('src/art');
+const checksums = Object.fromEntries(readdirSync(artRoot, { recursive: true, encoding: 'utf8' })
+  .filter(file => file.endsWith('.webp'))
+  .map(file => ['./' + file.split('\\').join('/'),
+    'sha256-' + createHash('sha256').update(readFileSync(resolve(artRoot, file))).digest('base64')]));
+
+
 function pwaAutoPrecachePlugin(): Plugin {
   let outDir = 'dist';
   let builtAssetFiles: string[] = [];
@@ -66,6 +70,7 @@ function pwaAutoPrecachePlugin(): Plugin {
 
 export default defineConfig({
   base: './',
+  define: { __ART_HASHES__: JSON.stringify(checksums) },
   plugins: [pwaAutoPrecachePlugin()],
   server: {
     host: '0.0.0.0',
@@ -73,5 +78,6 @@ export default defineConfig({
   },
   build: {
     target: 'es2020',
+    assetsInlineLimit: 0,
   },
 });
