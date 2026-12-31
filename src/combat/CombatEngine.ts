@@ -28,6 +28,18 @@ export interface CombatConfig {
     lethal: boolean;
     seizeRank?: 'elder' | 'master';
   };
+  sectWar?: {
+    targetSectId: string;
+    targetSectName: string;
+    enemies: { name: string; title: string; realmIndex: number; school: ElementSchool; isMaster: boolean }[];
+    allies: { name: string; school: ElementSchool; realmIndex: number }[];
+  };
+  towerFloor?: number;
+  tribulation?: {
+    nextRealmName: string;
+    qualityLabel: string;
+    bonusPct: number;
+  };
 }
 
 export interface CombatResult {
@@ -38,6 +50,7 @@ export interface CombatResult {
   goldGained: number;
   droppedMaterials: { id: string; count: number }[];
   droppedSkill?: SkillItem;
+  defeatedBossIds: string[];
   usedHpPills: number;
   usedMpPills: number;
 }
@@ -203,6 +216,25 @@ interface ArtifactVfx {
   maxLife: number;
 }
 
+interface AllyEntity {
+  name: string;
+  school: ElementSchool;
+  x: number;
+  y: number;
+  atk: number;
+  fireCd: number;
+  healCd: number;
+}
+
+interface AmbientParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+}
+
 const ARENA_W = 1120;
 const ARENA_H = 700;
 
@@ -258,10 +290,12 @@ export class CombatEngine {
   private switchArtCd = 0;
 
   private enemies: EnemyEntity[] = [];
+  private allies: AllyEntity[] = [];
   private minions: MinionEntity[] = [];
   private projectiles: Projectile[] = [];
   private telegraphs: Telegraph[] = [];
   private particles: Particle[] = [];
+  private ambientParticles: AmbientParticle[] = [];
   private texts: FloatingText[] = [];
   private delayedBlades: DelayedBlade[] = [];
   private trailPoints: { x: number; y: number; life: number }[] = [];
@@ -269,6 +303,8 @@ export class CombatEngine {
   private lightningBolts: LightningBolt[] = [];
   private artifactVfx: ArtifactVfx[] = [];
   private ultBanner: { text: string; color: string; life: number; maxLife: number } | null = null;
+  private tribulationLightningTimer = 1.4;
+  private defeatedBossIds: string[] = [];
 
   private nextEnemyId = 1;
   private currentWave = 1;
@@ -318,13 +354,89 @@ export class CombatEngine {
     this.hpPills = getMaterialCount(save, 'pill_hp_1');
     this.mpPills = getMaterialCount(save, 'pill_mp_1');
     this.activeSlotIdx = save.activeArtifactSlot || 0;
-    this.totalWaves = config.bossId || config.duelNpc ? 1 : config.waveCount || 2;
+    this.totalWaves =
+      config.bossId || config.duelNpc || config.sectWar || config.towerFloor || config.tribulation
+        ? 1
+        : config.waveCount || 2;
 
+    this.initAmbientParticles();
+    this.spawnAllies();
     this.resize();
     this.bindInputs();
     this.spawnWave();
+    AudioEngine.setBgmMode('combat');
     this.lastTs = performance.now();
     this.loop(this.lastTs);
+  }
+
+  private getRegionTheme() {
+    if (this.config.tribulation) {
+      return { outer: '#221d2b', floor: '#2f283b', border: 'rgba(184,148,255,0.45)', particle: '#c7b8ff', vy: 32 };
+    }
+    const r = this.config.realmLevel;
+    if (r <= 1) {
+      // 永宁州：青林竹叶
+      return { outer: '#e7e2d1', floor: '#f5efe1', border: 'rgba(46,139,125,0.35)', particle: '#3e997a', vy: 22 };
+    }
+    if (r <= 2) {
+      // 华封州：赤炎火星
+      return { outer: '#e8d7c5', floor: '#f6ead9', border: 'rgba(201,76,40,0.38)', particle: '#e86833', vy: -26 };
+    }
+    if (r <= 4) {
+      // 云陌州：紫霄雷泽
+      return { outer: '#dfdce8', floor: '#efecf7', border: 'rgba(107,76,230,0.35)', particle: '#8c6ef5', vy: -14 };
+    }
+    if (r <= 6) {
+      // 慕仙洲：云端仙宫
+      return { outer: '#e3e8eb', floor: '#f4f7f9', border: 'rgba(45,111,168,0.35)', particle: '#d4a63f', vy: -10 };
+    }
+    // 赤幽州：赤幽血渊
+    return { outer: '#d6c7c4', floor: '#ece0dd', border: 'rgba(158,31,31,0.45)', particle: '#c9922b', vy: -18 };
+  }
+
+  private initAmbientParticles(): void {
+    this.ambientParticles = Array.from({ length: 34 }, () => ({
+      x: Math.random() * ARENA_W,
+      y: Math.random() * ARENA_H,
+      vx: (Math.random() - 0.5) * 26,
+      vy: 0,
+      size: 2 + Math.random() * 3.5,
+      alpha: 0.25 + Math.random() * 0.45,
+    }));
+  }
+
+  private spawnAllies(): void {
+    // 1. 同行助战道侣/师父（渡劫战单人渡劫不带队友）
+    if (!this.config.tribulation && this.save.companionNpcId) {
+      const comp = this.save.npcs?.find((n) => n.id === this.save.companionNpcId && n.alive);
+      if (comp) {
+        const r = REALMS[comp.realmIndex] || REALMS[0];
+        this.allies.push({
+          name: `${comp.relation}·${comp.name}`,
+          school: comp.school,
+          x: this.px - 65,
+          y: this.py + 10,
+          atk: Math.max(this.stats.atk * 0.55, r.baseAtk * 0.9),
+          fireCd: 0.6,
+          healCd: 6.5,
+        });
+      }
+    }
+    // 2. 宗门大战同门精英 AI（3位）
+    if (this.config.sectWar) {
+      this.config.sectWar.allies.forEach((al, idx) => {
+        const r = REALMS[al.realmIndex] || REALMS[0];
+        this.allies.push({
+          name: al.name,
+          school: al.school,
+          x: this.px + (idx - 1) * 95,
+          y: this.py + 45,
+          atk: Math.max(this.stats.atk * 0.45, r.baseAtk * 0.8),
+          fireCd: 0.5 + idx * 0.25,
+          healCd: 999,
+        });
+      });
+    }
   }
 
   public setPaused(p: boolean): void {
@@ -1495,6 +1607,9 @@ export class CombatEngine {
     if (e.tpl.isBoss || Math.random() < 0.3) {
       this.addDrop('mat_beast_spirit', e.tpl.isBoss ? 2 : 1);
     }
+    if (e.tpl.isBoss) {
+      this.defeatedBossIds.push(e.tpl.id);
+    }
     // 鬼修入门：斩杀妖兽复活为幽魂助战！
     if (this.hasDestiny('destiny_ghost_summon')) {
       this.spawnMinion(e.x, e.y, this.stats.atk * 0.85, 12, 'ghost');
@@ -1551,6 +1666,88 @@ export class CombatEngine {
   }
 
   private spawnWave(): void {
+    // 1. 天劫渡劫战：心魔镜像 Boss + 九重天雷
+    if (this.config.tribulation) {
+      const mirrorTpl: MonsterTemplate = {
+        id: 'boss_heart_demon',
+        name: `${this.save.name}·心魔`,
+        title: `${this.config.tribulation.nextRealmName}天劫心魔`,
+        isBoss: true,
+        realmLevel: this.save.realmIndex,
+        hp: Math.round(this.stats.maxHp * 4.8),
+        atk: Math.round(this.stats.atk * 0.88),
+        speed: 130,
+        radius: 28,
+        color: '#2b1845',
+        accentColor: '#c7b8ff',
+        behavior: 'boss_shanhui',
+        expReward: 0,
+        goldReward: 0,
+      };
+      this.enemies.push(this.createEnemyEntity(mirrorTpl, ARENA_W / 2, 200));
+      this.ultBanner = {
+        text: `九重天劫降临 · 斩灭心魔破境！`,
+        color: '#6b4ce6',
+        life: 1.8,
+        maxLife: 1.8,
+      };
+      return;
+    }
+
+    // 2. 宗门大战（敌宗宗主 + 3 长老混战）
+    if (this.config.sectWar) {
+      const sw = this.config.sectWar;
+      sw.enemies.forEach((en, idx) => {
+        const r = REALMS[en.realmIndex] || REALMS[0];
+        const tpl: MonsterTemplate = {
+          id: `sect_enemy_${idx}`,
+          name: en.name,
+          title: `${sw.targetSectName} · ${en.title}`,
+          isBoss: en.isMaster,
+          realmLevel: en.realmIndex,
+          hp: Math.round(r.baseHp * (en.isMaster ? 4.2 : 2.2)),
+          atk: Math.round(r.baseAtk * (en.isMaster ? 1.0 : 0.72)),
+          speed: 122,
+          radius: en.isMaster ? 30 : 22,
+          color: en.isMaster ? '#5c1414' : '#3a2d2d',
+          accentColor: '#ffd35c',
+          behavior: en.isMaster ? 'boss_shanhui' : 'ranged',
+          expReward: Math.round(r.maxExp[0] * 0.25),
+          goldReward: Math.round(220 * Math.pow(1.4, en.realmIndex)),
+        };
+        this.enemies.push(this.createEnemyEntity(tpl, ARENA_W / 2 + (idx - 1.5) * 145, 210));
+      });
+      return;
+    }
+
+    // 3. 无尽镇妖仙塔
+    if (this.config.towerFloor) {
+      const floor = this.config.towerFloor;
+      const allBosses = Object.values(MONSTERS).filter((m) => m.isBoss);
+      const primary = allBosses[(floor - 1) % allBosses.length];
+      const scale = Math.pow(1.22, floor - 1);
+      const scaledTpl: MonsterTemplate = {
+        ...primary,
+        title: `镇妖仙塔 第 ${floor} 层 · ${primary.name}`,
+        hp: Math.round(900 * scale),
+        atk: Math.round(24 * Math.pow(1.16, floor - 1)),
+        expReward: Math.round(180 * scale),
+        goldReward: Math.round(160 * Math.pow(1.18, floor - 1)),
+      };
+      this.enemies.push(this.createEnemyEntity(scaledTpl, ARENA_W / 2, 200));
+      if (floor % 5 === 0) {
+        const sub = allBosses[floor % allBosses.length];
+        this.enemies.push(
+          this.createEnemyEntity(
+            { ...sub, isBoss: false, hp: Math.round(520 * scale), atk: Math.round(19 * Math.pow(1.15, floor - 1)) },
+            ARENA_W / 2 + 180,
+            240
+          )
+        );
+      }
+      return;
+    }
+
     if (this.config.duelNpc) {
       const dn = this.config.duelNpc;
       const realm = REALMS[dn.realmIndex] || REALMS[0];
@@ -1655,6 +1852,7 @@ export class CombatEngine {
       goldGained: victory ? this.goldEarned : Math.round(this.goldEarned * 0.25),
       droppedMaterials: victory ? this.droppedMaterials : [],
       droppedSkill,
+      defeatedBossIds: victory ? this.defeatedBossIds : [],
       usedHpPills: this.usedHpPills,
       usedMpPills: this.usedMpPills,
     });
@@ -2042,6 +2240,79 @@ export class CombatEngine {
 
     // 本命法宝自动触发
     this.updateArtifact(dt);
+
+    // 渡劫战：周期降下九重紫霄天雷预警圈
+    if (this.config.tribulation) {
+      this.tribulationLightningTimer -= dt;
+      if (this.tribulationLightningTimer <= 0) {
+        this.tribulationLightningTimer = 1.45;
+        for (let k = 0; k < 2; k++) {
+          const lx = k === 0 ? this.px + (Math.random() - 0.5) * 80 : 120 + Math.random() * (ARENA_W - 240);
+          const ly = k === 0 ? this.py + (Math.random() - 0.5) * 80 : 100 + Math.random() * (ARENA_H - 200);
+          this.telegraphs.push({
+            kind: 'circle',
+            x: lx,
+            y: ly,
+            radius: 74,
+            duration: 0.9,
+            elapsed: 0,
+            onTrigger: () => {
+              this.spawnLightningLine(lx, ly - 240, lx, ly, '#d4b8ff', 4.5);
+              this.spawnShockwave(lx, ly, 76, '#6b4ce6', 0.3);
+              if (Math.hypot(this.px - lx, this.py - ly) <= 74) {
+                this.damagePlayer(this.stats.maxHp * 0.16);
+              }
+            },
+          });
+        }
+      }
+    }
+
+    // 道侣/师父助战 & 宗门同门 AI 更新
+    for (const al of this.allies) {
+      al.fireCd -= dt;
+      al.healCd -= dt;
+      const dx = this.px - 60 - al.x;
+      const dy = this.py - al.y;
+      const dToPlayer = Math.hypot(dx, dy);
+      if (dToPlayer > 95) {
+        al.x += (dx / dToPlayer) * 165 * dt;
+        al.y += (dy / dToPlayer) * 165 * dt;
+      }
+      const target = this.getNearestEnemy(al.x, al.y);
+      if (target && al.fireCd <= 0) {
+        al.fireCd = 0.78;
+        const a = Math.atan2(target.y - al.y, target.x - al.x);
+        this.projectiles.push({
+          x: al.x,
+          y: al.y,
+          vx: Math.cos(a) * 520,
+          vy: Math.sin(a) * 520,
+          radius: 8,
+          damage: al.atk,
+          fromPlayer: true,
+          color: '#2e8b7d',
+          life: 1.15,
+          pierce: 1,
+          hitIds: new Set(),
+          school: al.school,
+          isSword: true,
+        });
+      }
+      if (al.healCd <= 0 && this.hp < this.stats.maxHp * 0.8) {
+        al.healCd = 7.5;
+        const heal = Math.round(this.stats.maxHp * 0.1);
+        this.hp = Math.min(this.stats.maxHp, this.hp + heal);
+        this.spawnText(this.px, this.py - 34, `${al.name} 疗伤 +${heal}`, '#2d8659', 13);
+      }
+    }
+
+    // 环境粒子漂移
+    const theme = this.getRegionTheme();
+    for (const ap of this.ambientParticles) {
+      ap.x = (ap.x + ap.vx * dt + ARENA_W) % ARENA_W;
+      ap.y = (ap.y + theme.vy * dt + ARENA_H) % ARENA_H;
+    }
 
     // 召唤物（木修花妖）更新
     for (let i = this.minions.length - 1; i >= 0; i--) {
@@ -2657,17 +2928,28 @@ export class CombatEngine {
       camY += (Math.random() - 0.5) * this.shakeAmp * 2;
     }
 
-    ctx.fillStyle = '#efe7d4';
+    const theme = this.getRegionTheme();
+    ctx.fillStyle = theme.outer;
     ctx.fillRect(0, 0, vw, vh);
 
     ctx.save();
     ctx.translate(-camX, -camY);
 
-    ctx.fillStyle = '#f5efe1';
+    ctx.fillStyle = theme.floor;
     ctx.fillRect(0, 0, ARENA_W, ARENA_H);
-    ctx.strokeStyle = 'rgba(31, 29, 26, 0.35)';
+    ctx.strokeStyle = theme.border;
     ctx.lineWidth = 4;
     ctx.strokeRect(8, 8, ARENA_W - 16, ARENA_H - 16);
+
+    // 五州专属环境粒子（竹叶/火星/紫电/仙尘）
+    for (const ap of this.ambientParticles) {
+      ctx.globalAlpha = ap.alpha;
+      ctx.fillStyle = theme.particle;
+      ctx.beginPath();
+      ctx.arc(ap.x, ap.y, ap.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
 
     // 水墨八卦阵
     ctx.save();
@@ -2732,7 +3014,7 @@ export class CombatEngine {
     for (const mn of this.minions) {
       ctx.beginPath();
       ctx.arc(mn.x, mn.y, mn.radius, 0, Math.PI * 2);
-      ctx.fillStyle = '#2d8659';
+      ctx.fillStyle = mn.kind === 'ghost' ? '#6b4ce6' : mn.kind === 'earth' ? '#8f6b32' : '#2d8659';
       ctx.fill();
       ctx.lineWidth = 2;
       ctx.strokeStyle = '#d7f7e4';
@@ -2741,7 +3023,17 @@ export class CombatEngine {
       ctx.font = '700 10px serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText('灵', mn.x, mn.y + 1);
+      ctx.fillText(mn.kind === 'ghost' ? '魂' : mn.kind === 'earth' ? '傀' : '灵', mn.x, mn.y + 1);
+    }
+
+    // 道侣/师父与宗门助战友军精灵
+    const allyTime = this.lastTs * 0.001;
+    for (const al of this.allies) {
+      drawHeroSprite(ctx, al.x, al.y, this.aimAngle, al.school, allyTime, false, false, false);
+      ctx.fillStyle = '#2e8b7d';
+      ctx.font = '700 10px "Songti SC", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(al.name, al.x, al.y - 26);
     }
 
     // 延迟飞剑
@@ -3279,6 +3571,7 @@ export class CombatEngine {
 
   public destroy(): void {
     this.destroyed = true;
+    AudioEngine.setBgmMode('world');
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('resize', this.resize);
     window.removeEventListener('keydown', this.onKeyDown);

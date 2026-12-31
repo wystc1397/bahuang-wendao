@@ -56,13 +56,14 @@ export function openSectModal(
   save: SaveData,
   focusSectId: string | null,
   onStartSectChallenge: (npc: NpcEntity, seizeRank: 'elder' | 'master') => void,
+  onStartSectWar: (targetSectId: string) => void,
   onRefresh: () => void
 ): void {
   const sectState = save.sect!;
   const viewingSectId = focusSectId || sectState.sectId || SECTS[0].id;
   const sectDef = SECTS.find((s) => s.id === viewingSectId) || SECTS[0];
   const { backdrop, body } = createModal(`宗门 · ${sectDef.name}`, onRefresh);
-  let tab: 'hall' | 'roster' | 'tasks' | 'vault' = 'hall';
+  let tab: 'hall' | 'roster' | 'tasks' | 'vault' | 'war' = 'hall';
   let rosterPage = 0;
 
   const render = () => {
@@ -117,6 +118,13 @@ export function openSectModal(
           <button class="tab-btn ${tab === 'roster' ? 'active' : ''}" data-tab="roster">宗门花名册 (${sectMembers.length})</button>
           <button class="tab-btn ${tab === 'tasks' ? 'active' : ''}" data-tab="tasks">悬赏堂</button>
           <button class="tab-btn ${tab === 'vault' ? 'active' : ''}" data-tab="vault">藏经阁 / 聚宝楼</button>
+          ${
+            sectState.rank === 'master'
+              ? `<button class="tab-btn ${tab === 'war' ? 'active' : ''}" data-tab="war">⚔ 宗门大战 (${
+                  save.conqueredSects?.length || 0
+                }/${SECTS.length - 1})</button>`
+              : ''
+          }
         </div>
         <div class="tag-pill">职位：<b>${rankInfo.name}</b> · 贡献：<b>${sectState.contribution}</b></div>
       </div>
@@ -316,6 +324,40 @@ export function openSectModal(
           render();
         });
       });
+    } else if (tab === 'war') {
+      const conquered = save.conqueredSects || [];
+      const rivals = SECTS.filter((s) => s.id !== sectDef.id);
+      const cards = rivals
+        .map((rv) => {
+          const isSub = conquered.includes(rv.id);
+          return `
+            <div class="item-card" style="${isSub ? 'border-color:var(--jade);opacity:0.85;' : ''}">
+              <div>
+                <div class="i-head">
+                  <span style="color:${rv.color};">${rv.name}（${rv.region}）</span>
+                  <span class="tag-pill">${isSub ? '已臣服进贡' : '敌对宗门'}</span>
+                </div>
+                <div class="i-desc" style="margin-top:4px;">${rv.desc}</div>
+              </div>
+              <button class="ink-btn ${isSub ? '' : 'primary'}" data-war-target="${rv.id}" ${isSub ? 'disabled' : ''}>
+                ${isSub ? '已归顺（月贡 650灵石+120道韵）' : '率本宗精英宣战讨伐！'}
+              </button>
+            </div>
+          `;
+        })
+        .join('');
+      body.innerHTML = `
+        ${header}
+        <p style="font-size:12px;color:var(--ink-soft);margin:0 0 8px;">身为宗主，你可率领本宗 3 位精英同门讨伐他宗宗主与长老！每收服 1 个宗门，每月额外进贡 650 灵石 + 120 道韵，首胜奖 320 仙缘玉！</p>
+        <div class="list-grid">${cards}</div>
+      `;
+      body.querySelectorAll('[data-war-target]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.getAttribute('data-war-target')!;
+          backdrop.remove();
+          onStartSectWar(targetId);
+        });
+      });
     } else {
       const schoolA = sectDef.schoolFocus[0];
       const schoolB = sectDef.schoolFocus[1];
@@ -508,6 +550,9 @@ export function openSocialModal(
             activeNpc.relation !== '师父' &&
             activeNpc.relation !== '仇敌';
           const canDual = activeNpc.relation === '道侣' || activeNpc.affinity >= 55;
+          const canCompanion =
+            activeNpc.relation === '道侣' || activeNpc.relation === '师父' || activeNpc.relation === '结义';
+          const isCompanion = save.companionNpcId === activeNpc.id;
           return `
             <div class="item-card" style="padding:12px;margin-bottom:12px;border-color:var(--vermilion);">
               <div style="display:flex;gap:12px;align-items:center;margin-bottom:8px;">
@@ -531,6 +576,13 @@ export function openSocialModal(
                 <button class="ink-btn" data-act="chat">闲聊论道 (1日)</button>
                 <button class="ink-btn" data-act="gift" ${save.gold < 80 ? 'disabled' : ''}>赠礼 (80灵石)</button>
                 <button class="ink-btn jade" data-act="dual" ${canDual ? '' : 'disabled'}>双修共进 (5日)</button>
+                ${
+                  canCompanion
+                    ? `<button class="ink-btn ${isCompanion ? 'primary' : 'jade'}" data-act="companion">${
+                        isCompanion ? '✦ 同行助战中（点此取消）' : '邀为同行助战队友'
+                      }</button>`
+                    : ''
+                }
                 ${canMaster ? `<button class="ink-btn jade" data-act="apprentice">拜师学艺</button>` : ''}
                 ${
                   canBond
@@ -664,6 +716,15 @@ export function openSocialModal(
           AudioEngine.playBreakthrough();
           addLog(save, `与【${activeNpc.name}】双修五日，阴阳调和，修为暴涨 +${e}！`);
           showToast(`双修圆满！修为 +${e}，状态全满！`, 3000);
+        } else if (act === 'companion') {
+          if (save.companionNpcId === activeNpc.id) {
+            save.companionNpcId = null;
+            showToast(`已取消【${activeNpc.name}】同行助战`);
+          } else {
+            save.companionNpcId = activeNpc.id;
+            showToast(`【${activeNpc.name}】已加入同行助战，将在所有战斗中与你并肩作战！`, 3200);
+          }
+          SaveManager.save(save);
         } else if (act === 'apprentice') {
           activeNpc.relation = '师父';
           AudioEngine.playBreakthrough();

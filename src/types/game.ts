@@ -240,6 +240,7 @@ export interface MinigameStats {
   snakeBest: number;
   sudokuCleared: number;
   matchBest: number;
+  merge2048Best?: number;
   claimedMilestones: string[];
 }
 
@@ -426,6 +427,12 @@ export interface SaveData {
   gacha?: GachaState;
   minigames?: MinigameStats;
   equippedDomain?: DomainId;
+  // 阶段 6 终局与图鉴扩展
+  companionNpcId?: string | null; // 同行助战的道侣/师父/结义 NPC
+  towerFloor?: number; // 镇妖仙塔已通关最高层数（0起）
+  conqueredSects?: string[]; // 已一统臣服的其他宗门 ID
+  defeatedBosses?: string[]; // 已击败的山海经 Boss 图鉴 ID
+  claimedAchievements?: string[]; // 已领取的成就 ID
   materials: InventoryMaterial[];
   mapNodes: MapNode[];
   currentNodeId: string;

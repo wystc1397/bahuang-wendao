@@ -27,9 +27,11 @@ import {
   openAlchemyModal,
   openBreakthroughModal,
   openCharacterModal,
+  openDestinyPickerModal,
   openSettingsModal,
   openTownModal,
 } from './ui/Modals';
+import { openCodexAndAchievementModal, openTowerModal } from './ui/EndgameModals';
 import { openArtifactVaultModal, openGachaModal } from './ui/GachaModals';
 import { openGlobalMapModal } from './ui/GlobalMapModal';
 import { openMinigameHubModal } from './ui/MinigameModals';
@@ -261,18 +263,25 @@ function renderWorldScreen(): void {
       </div>
 
       <div class="hud-bottom">
-        <div class="hud-actions">
-          <button class="ink-btn" id="btn-char">人物</button>
-          <button class="ink-btn" id="btn-skills">功法</button>
-          <button class="ink-btn" id="btn-artifact">法宝阁</button>
-          <button class="ink-btn primary" id="btn-gacha">祈愿抽宝</button>
-          <button class="ink-btn jade" id="btn-minigame">游艺赚玉</button>
-          <button class="ink-btn jade" id="btn-alchemy">炼丹</button>
-          <button class="ink-btn" id="btn-sect">宗门</button>
-          <button class="ink-btn" id="btn-social">人际</button>
-          <button class="ink-btn" id="btn-bag">储物</button>
-          <button class="ink-btn primary" id="btn-breakthrough">突破</button>
-          <button class="ink-btn ghost" id="btn-center">定位</button>
+        <div class="drawer-wrap">
+          <div class="drawer-menu" id="main-drawer">
+            <button class="ink-btn" id="btn-char">人物</button>
+            <button class="ink-btn" id="btn-skills">功法</button>
+            <button class="ink-btn" id="btn-artifact">法宝阁</button>
+            <button class="ink-btn jade" id="btn-alchemy">炼丹</button>
+            <button class="ink-btn" id="btn-sect">宗门</button>
+            <button class="ink-btn" id="btn-social">人际</button>
+            <button class="ink-btn primary" id="btn-tower">镇妖塔</button>
+            <button class="ink-btn jade" id="btn-codex">图鉴成就</button>
+            <button class="ink-btn" id="btn-bag">储物</button>
+          </div>
+          <div class="hud-actions">
+            <button class="ink-btn" id="btn-drawer-toggle">✦ 百宝匣</button>
+            <button class="ink-btn primary" id="btn-gacha">祈愿</button>
+            <button class="ink-btn jade" id="btn-minigame">游艺</button>
+            <button class="ink-btn primary" id="btn-breakthrough">突破</button>
+            <button class="ink-btn ghost" id="btn-center">定位</button>
+          </div>
         </div>
         <div class="node-inspector" id="node-inspector"></div>
       </div>
@@ -411,7 +420,7 @@ function renderWorldScreen(): void {
       insp.querySelector('[data-enter-sect]')?.addEventListener('click', () => {
         if (!selectedNode) return;
         AudioEngine.playClick();
-        openSectModal(s, selectedNode.sectId || null, startSectChallenge, refreshWorldHud);
+        openSectModal(s, selectedNode.sectId || null, startSectChallenge, startSectWar, refreshWorldHud);
       });
 
       insp.querySelector('[data-cultivate]')?.addEventListener('click', () => {
@@ -496,12 +505,66 @@ function renderWorldScreen(): void {
     });
   };
 
+  const startSectWar = (targetSectId: string) => {
+    const targetDef = SECTS.find((x) => x.id === targetSectId);
+    if (!targetDef) return;
+    const enemyNpcs = (save.npcs || [])
+      .filter((n) => n.alive && n.sectId === targetSectId)
+      .sort((a, b) => b.realmIndex - a.realmIndex)
+      .slice(0, 4);
+    const allyNpcs = (save.npcs || [])
+      .filter((n) => n.alive && n.sectId === save.sect?.sectId)
+      .sort((a, b) => b.realmIndex - a.realmIndex)
+      .slice(0, 3);
+    startCombat({
+      realmLevel: enemyNpcs[0]?.realmIndex || save.realmIndex,
+      title: `宗门大战 · 讨伐${targetDef.name}`,
+      sectWar: {
+        targetSectId,
+        targetSectName: targetDef.name,
+        enemies: enemyNpcs.map((e, i) => ({
+          name: e.name,
+          title: e.title,
+          realmIndex: e.realmIndex,
+          school: e.school,
+          isMaster: i === 0,
+        })),
+        allies: allyNpcs.map((a) => ({ name: a.name, school: a.school, realmIndex: a.realmIndex })),
+      },
+    });
+  };
+
+  const startTowerFloor = (floor: number) => {
+    startCombat({
+      realmLevel: Math.min(9, Math.floor((floor - 1) / 2)),
+      title: `镇妖仙塔 · 第 ${floor} 层`,
+      towerFloor: floor,
+    });
+  };
+
+  const startTribulation = (nextRealmName: string, qualityLabel: string, bonusPct: number) => {
+    startCombat({
+      realmLevel: save.realmIndex,
+      title: `${nextRealmName}天劫 · 斩灭心魔`,
+      tribulation: { nextRealmName, qualityLabel, bonusPct },
+    });
+  };
+
+  const drawerEl = document.getElementById('main-drawer');
+  const closeDrawer = () => drawerEl?.classList.remove('open');
+  document.getElementById('btn-drawer-toggle')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    drawerEl?.classList.toggle('open');
+  });
+
   document.getElementById('btn-char')?.addEventListener('click', () => {
     AudioEngine.playClick();
+    closeDrawer();
     openCharacterModal(save, refreshWorldHud, 'stats');
   });
   document.getElementById('btn-skills')?.addEventListener('click', () => {
     AudioEngine.playClick();
+    closeDrawer();
     openCharacterModal(save, refreshWorldHud, 'skills');
   });
   const openGacha = () =>
@@ -513,35 +576,53 @@ function renderWorldScreen(): void {
 
   document.getElementById('btn-artifact')?.addEventListener('click', () => {
     AudioEngine.playClick();
+    closeDrawer();
     openArtifactVaultModal(save, openGacha, refreshWorldHud);
   });
   document.getElementById('btn-gacha')?.addEventListener('click', () => {
     AudioEngine.playClick();
+    closeDrawer();
     openGacha();
   });
   document.getElementById('btn-minigame')?.addEventListener('click', () => {
     AudioEngine.playClick();
+    closeDrawer();
     openMinigameHubModal(save, refreshWorldHud);
   });
   document.getElementById('btn-alchemy')?.addEventListener('click', () => {
     AudioEngine.playClick();
+    closeDrawer();
     openAlchemyModal(save, refreshWorldHud);
   });
   document.getElementById('btn-sect')?.addEventListener('click', () => {
     AudioEngine.playClick();
-    openSectModal(save, save.sect?.sectId || null, startSectChallenge, refreshWorldHud);
+    closeDrawer();
+    openSectModal(save, save.sect?.sectId || null, startSectChallenge, startSectWar, refreshWorldHud);
   });
   document.getElementById('btn-social')?.addEventListener('click', () => {
     AudioEngine.playClick();
+    closeDrawer();
     openSocialModal(save, startNpcDuel, refreshWorldHud);
+  });
+  document.getElementById('btn-tower')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    closeDrawer();
+    openTowerModal(save, startTowerFloor, refreshWorldHud);
+  });
+  document.getElementById('btn-codex')?.addEventListener('click', () => {
+    AudioEngine.playClick();
+    closeDrawer();
+    openCodexAndAchievementModal(save, refreshWorldHud);
   });
   document.getElementById('btn-bag')?.addEventListener('click', () => {
     AudioEngine.playClick();
+    closeDrawer();
     openCharacterModal(save, refreshWorldHud, 'bag');
   });
   document.getElementById('btn-breakthrough')?.addEventListener('click', () => {
     AudioEngine.playClick();
-    openBreakthroughModal(save, refreshWorldHud);
+    closeDrawer();
+    openBreakthroughModal(save, refreshWorldHud, startTribulation);
   });
   document.getElementById('btn-center')?.addEventListener('click', () => {
     AudioEngine.playClick();
@@ -755,9 +836,42 @@ function startCombat(config: CombatConfig): void {
       save.skillBag.unshift(res.droppedSkill);
     }
 
+    // 自动点亮山海经 Boss 图鉴
+    if (res.defeatedBossIds && res.defeatedBossIds.length > 0) {
+      save.defeatedBosses = save.defeatedBosses || [];
+      for (const bid of res.defeatedBossIds) {
+        if (!save.defeatedBosses.includes(bid)) save.defeatedBosses.push(bid);
+      }
+    }
+
     let socialNote = '';
     if (res.victory) {
-      if (config.duelNpc) {
+      if (config.tribulation) {
+        const trib = config.tribulation;
+        SaveManager.save(save);
+        renderWorldScreen();
+        openDestinyPickerModal(save, trib.qualityLabel, trib.bonusPct, () => renderWorldScreen());
+        return;
+      } else if (config.sectWar) {
+        save.conqueredSects = save.conqueredSects || [];
+        if (!save.conqueredSects.includes(config.sectWar.targetSectId)) {
+          save.conqueredSects.push(config.sectWar.targetSectId);
+          save.immortalJade = (save.immortalJade || 0) + 320;
+          socialNote = `宗门大战大捷！【${config.sectWar.targetSectName}】已正式臣服纳贡！首胜奖 320 仙缘玉！`;
+          addLog(save, socialNote);
+        }
+      } else if (config.towerFloor) {
+        const fl = config.towerFloor;
+        if (fl > (save.towerFloor || 0)) {
+          save.towerFloor = fl;
+          const isMs = fl % 5 === 0;
+          const jadeReward = isMs ? 640 : 160;
+          save.immortalJade = (save.immortalJade || 0) + jadeReward;
+          if (isMs) addMaterial(save, 'mat_heaven_dew', 1);
+          socialNote = `首通镇妖仙塔第 ${fl} 层！获赏 ${jadeReward} 仙缘玉${isMs ? ' + 天道玄露 ×1' : ''}！`;
+          addLog(save, socialNote);
+        }
+      } else if (config.duelNpc) {
         const npc = save.npcs?.find((n) => n.id === config.duelNpc!.id);
         if (npc) {
           if (config.duelNpc.seizeRank && save.sect) {

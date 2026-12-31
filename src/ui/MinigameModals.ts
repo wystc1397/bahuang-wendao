@@ -88,11 +88,19 @@ export function openMinigameHubModal(save: SaveData, onRefresh: () => void): voi
           </div>
           <button class="ink-btn primary" data-play="match">开始灵石消消乐</button>
         </div>
+        <div class="item-card" style="padding:12px;">
+          <div>
+            <div class="i-head"><span>🔥 炼器 2048（合成）</span><span class="tag-pill">最高 ${mg.merge2048Best || 0} 分</span></div>
+            <p class="i-desc" style="margin:6px 0;">4×4 滑动合并灵材（凡铁→玄铁→灵玉→仙金→混沌）！500/1200/2400/4000分 = 1/3/6/10抽！</p>
+          </div>
+          <button class="ink-btn jade" data-play="2048">开炉炼器 2048</button>
+        </div>
       </div>
     `;
     body.querySelector('[data-play="snake"]')?.addEventListener('click', () => startSnake());
     body.querySelector('[data-play="sudoku"]')?.addEventListener('click', () => startSudoku(4));
     body.querySelector('[data-play="match"]')?.addEventListener('click', () => startMatch3());
+    body.querySelector('[data-play="2048"]')?.addEventListener('click', () => start2048());
   };
 
   // ==========================================
@@ -568,6 +576,169 @@ export function openMinigameHubModal(save: SaveData, onRefresh: () => void): voi
           }
           draw();
         });
+      });
+    };
+
+    draw();
+  };
+
+  // ==========================================
+  // 小游戏 4：炼器 2048（水墨灵材合成）
+  // ==========================================
+  const start2048 = () => {
+    const N = 4;
+    const LABELS: Record<number, { text: string; bg: string }> = {
+      2: { text: '凡铁', bg: '#dcd3be' },
+      4: { text: '精钢', bg: '#cbbda0' },
+      8: { text: '玄铁', bg: '#84b59f' },
+      16: { text: '青玉', bg: '#2e8b7d' },
+      32: { text: '赤铜', bg: '#d97838' },
+      64: { text: '炎晶', bg: '#d94e28' },
+      128: { text: '紫雷', bg: '#6b4ce6' },
+      256: { text: '仙金', bg: '#c9922b' },
+      512: { text: '星辰', bg: '#9e2a4b' },
+      1024: { text: '鸿蒙', bg: '#7d2222' },
+      2048: { text: '混沌', bg: '#1f1d1a' },
+    };
+    const board: number[][] = Array.from({ length: N }, () => Array(N).fill(0));
+    let score = 0;
+
+    const addTile = () => {
+      const empties: [number, number][] = [];
+      for (let r = 0; r < N; r++) {
+        for (let c = 0; c < N; c++) {
+          if (board[r][c] === 0) empties.push([r, c]);
+        }
+      }
+      if (empties.length === 0) return;
+      const [r, c] = empties[Math.floor(Math.random() * empties.length)];
+      board[r][c] = Math.random() < 0.85 ? 2 : 4;
+    };
+    addTile();
+    addTile();
+
+    const slideLine = (line: number[]): { out: number[]; pts: number; moved: boolean } => {
+      const compact = line.filter((v) => v > 0);
+      const out: number[] = [];
+      let pts = 0;
+      for (let i = 0; i < compact.length; i++) {
+        if (i + 1 < compact.length && compact[i] === compact[i + 1]) {
+          const merged = compact[i] * 2;
+          out.push(merged);
+          pts += merged;
+          i++;
+        } else {
+          out.push(compact[i]);
+        }
+      }
+      while (out.length < N) out.push(0);
+      const moved = out.some((v, idx) => v !== line[idx]);
+      return { out, pts, moved };
+    };
+
+    const move = (dir: 'left' | 'right' | 'up' | 'down') => {
+      let movedAny = false;
+      let gained = 0;
+      for (let i = 0; i < N; i++) {
+        const line: number[] = [];
+        for (let j = 0; j < N; j++) {
+          if (dir === 'left') line.push(board[i][j]);
+          else if (dir === 'right') line.push(board[i][N - 1 - j]);
+          else if (dir === 'up') line.push(board[j][i]);
+          else line.push(board[N - 1 - j][i]);
+        }
+        const res = slideLine(line);
+        if (res.moved) movedAny = true;
+        gained += res.pts;
+        for (let j = 0; j < N; j++) {
+          const v = res.out[j];
+          if (dir === 'left') board[i][j] = v;
+          else if (dir === 'right') board[i][N - 1 - j] = v;
+          else if (dir === 'up') board[j][i] = v;
+          else board[N - 1 - j][i] = v;
+        }
+      }
+      if (!movedAny) return;
+      score += gained;
+      addTile();
+      AudioEngine.playClick();
+      draw();
+    };
+
+    const finish2048 = () => {
+      if (save.minigames) save.minigames.merge2048Best = Math.max(save.minigames.merge2048Best || 0, score);
+      const pulls = score >= 4000 ? 10 : score >= 2400 ? 6 : score >= 1200 ? 3 : score >= 500 ? 1 : 0;
+      const jade = pulls > 0 ? pulls * 160 : Math.min(120, Math.round(score / 5));
+      const total = grantJadeReward(
+        save,
+        jade,
+        `炼器 2048 得 ${score} 分`,
+        score >= 2400 ? 'ms_2048_2400' : undefined
+      );
+      AudioEngine.playBreakthrough();
+      showToast(`炼器收炉！得分 ${score}，获得仙缘玉 +${total}！`, 3400);
+      renderHub();
+    };
+
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'ArrowUp' || e.code === 'KeyW') move('up');
+      else if (e.code === 'ArrowDown' || e.code === 'KeyS') move('down');
+      else if (e.code === 'ArrowLeft' || e.code === 'KeyA') move('left');
+      else if (e.code === 'ArrowRight' || e.code === 'KeyD') move('right');
+    };
+    window.addEventListener('keydown', onKey);
+    cleanupActiveGame = () => window.removeEventListener('keydown', onKey);
+
+    const draw = () => {
+      const cells = board
+        .flat()
+        .map((v) => {
+          const info = LABELS[v] || { text: v > 0 ? String(v) : '', bg: '#efe8d6' };
+          const lightText = v >= 16;
+          return `<div style="width:52px;height:52px;border-radius:6px;border:1.5px solid rgba(31,29,26,0.28);background:${info.bg};color:${
+            lightText ? '#fffdf5' : '#1f1d1a'
+          };display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:800;font-size:13px;">
+            <span>${info.text}</span>
+            ${v > 0 ? `<small style="font-size:9px;opacity:0.8;">${v}</small>` : ''}
+          </div>`;
+        })
+        .join('');
+
+      body.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <button class="ink-btn ghost" data-back>← 返回游艺厅</button>
+          <span style="font-size:13px;font-weight:700;">炼器得分：<b>${score}</b>（500/1200/2400/4000分 = 1/3/6/10抽）</span>
+          <button class="ink-btn primary" data-end2048>收炉结算</button>
+        </div>
+        <div style="display:flex;gap:16px;align-items:center;justify-content:center;flex-wrap:wrap;">
+          <div id="g2048-board" style="display:grid;grid-template-columns:repeat(4,52px);gap:5px;padding:8px;background:#e2d7be;border:2px solid var(--ink);border-radius:6px;touch-action:none;">${cells}</div>
+          <div style="display:grid;grid-template-columns:repeat(3,46px);gap:6px;">
+            <div></div><button class="ink-btn" data-m="up" style="height:42px;">↑</button><div></div>
+            <button class="ink-btn" data-m="left" style="height:42px;">←</button>
+            <button class="ink-btn" data-m="down" style="height:42px;">↓</button>
+            <button class="ink-btn" data-m="right" style="height:42px;">→</button>
+          </div>
+        </div>
+      `;
+
+      body.querySelector('[data-back]')?.addEventListener('click', () => renderHub());
+      body.querySelector('[data-end2048]')?.addEventListener('click', () => finish2048());
+      body.querySelectorAll('[data-m]').forEach((b) => {
+        b.addEventListener('click', () => move(b.getAttribute('data-m') as 'left' | 'right' | 'up' | 'down'));
+      });
+      const boardEl = body.querySelector('#g2048-board') as HTMLElement;
+      let sx = 0;
+      let sy = 0;
+      boardEl.addEventListener('pointerdown', (e) => {
+        sx = e.clientX;
+        sy = e.clientY;
+      });
+      boardEl.addEventListener('pointerup', (e) => {
+        const dx = e.clientX - sx;
+        const dy = e.clientY - sy;
+        if (Math.hypot(dx, dy) < 18) return;
+        if (Math.abs(dx) > Math.abs(dy)) move(dx > 0 ? 'right' : 'left');
+        else move(dy > 0 ? 'down' : 'up');
       });
     };
 

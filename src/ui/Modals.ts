@@ -817,7 +817,11 @@ export function openAdventureModal(
 }
 
 // 5. 全十境突破 & 逆天改命弹窗
-export function openBreakthroughModal(save: SaveData, onDone: () => void): void {
+export function openBreakthroughModal(
+  save: SaveData,
+  onDone: () => void,
+  onStartTribulation?: (nextRealmName: string, qualityLabel: string, bonusPct: number) => void
+): void {
   const { backdrop, body } = createModal('闭关突破', onDone);
   const realm = REALMS[save.realmIndex];
   const maxExp = getCurrentMaxExp(save);
@@ -952,24 +956,106 @@ export function openBreakthroughModal(save: SaveData, onDone: () => void): void 
   body.querySelector('[data-bt-normal]')?.addEventListener('click', () => {
     if (!canNormal) return;
     addMaterial(save, req.materialId, -req.count);
+    if (onStartTribulation) {
+      SaveManager.save(save);
+      backdrop.remove();
+      onStartTribulation(nextRealm.name, '地道', 0.04);
+      return;
+    }
     showDestinyPicker('地道', 0.04);
   });
   body.querySelector('[data-bt-heaven]')?.addEventListener('click', () => {
     if (!canHeaven) return;
     addMaterial(save, req.materialId, -req.count);
     addMaterial(save, 'mat_heaven_dew', -1);
+    if (onStartTribulation) {
+      SaveManager.save(save);
+      backdrop.remove();
+      onStartTribulation(nextRealm.name, '天道', 0.16);
+      return;
+    }
     showDestinyPicker('天道', 0.16);
   });
 }
 
-// 6. 纪事与存档设置弹窗
+// 渡劫胜利后独立弹出：突破大境界 + 三选一逆天改命
+export function openDestinyPickerModal(
+  save: SaveData,
+  qualityLabel: string,
+  bonusPct: number,
+  onDone: () => void
+): void {
+  const nextRealm = REALMS[save.realmIndex + 1];
+  if (!nextRealm) {
+    onDone();
+    return;
+  }
+  save.realmIndex += 1;
+  save.subStage = 0;
+  save.exp = 0;
+  save.breakthroughBonusPct += bonusPct;
+  save.hpRatio = 1;
+  save.mpRatio = 1;
+  AudioEngine.playBreakthrough();
+
+  const choices = rollDestinies(save.destinies);
+  if (choices.length === 0) {
+    addLog(save, `渡劫成功，晋升【${qualityLabel}${nextRealm.name}境】！`);
+    SaveManager.save(save);
+    showToast(`恭喜渡劫突破至【${qualityLabel}${nextRealm.name}境】！`, 3400);
+    onDone();
+    return;
+  }
+
+  const { backdrop, body } = createModal(`渡劫破境 · 成就【${qualityLabel}${nextRealm.name}】`, onDone);
+  body.innerHTML = `
+    <div style="text-align:center;margin-bottom:8px;">
+      <h3 style="margin:0;color:var(--vermilion);">九重天劫已散 · 逆天改命三选一！</h3>
+      <p style="margin:4px 0 0;font-size:12px;color:var(--ink-soft);">天地法则震荡，请择一条逆天改命词条伴你仙途：</p>
+    </div>
+    <div class="destiny-grid">
+      ${choices
+        .map(
+          (d) => `
+        <div class="destiny-card" data-pick-destiny="${d.id}">
+          <div>
+            <h3>${d.name}</h3>
+            <span class="tag-pill" style="margin:4px 0 6px;">${d.tag}</span>
+            <p>${d.desc}</p>
+          </div>
+          <button class="ink-btn primary">择此天命</button>
+        </div>
+      `
+        )
+        .join('')}
+    </div>
+  `;
+  body.querySelectorAll('[data-pick-destiny]').forEach((el) => {
+    el.addEventListener('click', () => {
+      const id = el.getAttribute('data-pick-destiny')!;
+      const picked = DESTINY_TRAITS.find((x) => x.id === id);
+      if (picked) {
+        save.destinies.push(picked.id);
+        addLog(save, `渡劫突破至【${qualityLabel}${nextRealm.name}】，习得逆天改命【${picked.name}】！`);
+        showToast(`习得逆天改命【${picked.name}】！`, 3400);
+      }
+      AudioEngine.playClick();
+      SaveManager.save(save);
+      backdrop.remove();
+      onDone();
+    });
+  });
+}
+
+// 6. 纪事与存档设置弹窗（新增国风 BGM 独立开关）
 export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onImported: (next: SaveData) => void): void {
-  const { backdrop, body } = createModal('仙途纪事 · 存档备份', () => {});
+  const { backdrop, body } = createModal('仙途纪事 · 音画与存档', () => {});
   const render = () => {
     const logsHtml = save.logs.map((l) => `<div style="font-size:12px;padding:3px 0;border-bottom:1px dashed var(--ink-faint);">${l}</div>`).join('');
     body.innerHTML = `
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
-        <button class="ink-btn" data-mute>${AudioEngine.muted ? '开启音效' : '静音音效'}</button>
+        <button class="ink-btn" data-bgm>${AudioEngine.bgmMuted ? '开启古风BGM' : '关闭古风BGM'}</button>
+        <button class="ink-btn" data-mute>${AudioEngine.muted ? '开启战斗音效' : '静音战斗音效'}</button>
         <button class="ink-btn jade" data-export>复制存档码</button>
         <button class="ink-btn" data-import>导入存档码</button>
         <button class="ink-btn primary" data-title>返回主界面</button>
@@ -980,6 +1066,10 @@ export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onI
       </div>
     `;
 
+    body.querySelector('[data-bgm]')?.addEventListener('click', () => {
+      AudioEngine.toggleBgm();
+      render();
+    });
     body.querySelector('[data-mute]')?.addEventListener('click', () => {
       AudioEngine.toggleMute();
       render();

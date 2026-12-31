@@ -2,9 +2,12 @@
 class AudioEngineImpl {
   private ctx: AudioContext | null = null;
   public muted = false;
+  public bgmMuted = false;
+  private bgmMode: 'world' | 'combat' = 'world';
+  private bgmTimer: number | null = null;
+  private bgmStep = 0;
 
   public unlock(): void {
-    if (this.muted) return;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
@@ -14,11 +17,83 @@ class AudioEngineImpl {
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    if (!this.bgmMuted && this.bgmTimer === null) {
+      this.startBgmLoop();
+    }
   }
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
     return this.muted;
+  }
+
+  public toggleBgm(): boolean {
+    this.bgmMuted = !this.bgmMuted;
+    if (this.bgmMuted) {
+      this.stopBgmLoop();
+    } else {
+      this.unlock();
+      this.startBgmLoop();
+    }
+    return this.bgmMuted;
+  }
+
+  public setBgmMode(mode: 'world' | 'combat'): void {
+    if (this.bgmMode === mode) return;
+    this.bgmMode = mode;
+    this.bgmStep = 0;
+    if (!this.bgmMuted && this.bgmTimer !== null) {
+      this.stopBgmLoop();
+      this.startBgmLoop();
+    }
+  }
+
+  private stopBgmLoop(): void {
+    if (this.bgmTimer !== null) {
+      window.clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
+  private startBgmLoop(): void {
+    if (this.bgmTimer !== null || this.bgmMuted) return;
+    const worldMelody = [261.63, 329.63, 392.0, 440.0, 392.0, 329.63, 293.66, 392.0, 523.25, 440.0, 392.0, 329.63];
+    const combatMelody = [293.66, 329.63, 440.0, 523.25, 440.0, 392.0, 329.63, 293.66, 392.0, 440.0, 587.33, 523.25];
+    const intervalMs = this.bgmMode === 'combat' ? 320 : 720;
+
+    this.bgmTimer = window.setInterval(() => {
+      if (this.bgmMuted || !this.ctx || this.ctx.state !== 'running') return;
+      const now = this.ctx.currentTime;
+      const seq = this.bgmMode === 'combat' ? combatMelody : worldMelody;
+      const freq = seq[this.bgmStep % seq.length];
+      this.bgmStep++;
+
+      // 古琴主音
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = this.bgmMode === 'combat' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(this.bgmMode === 'combat' ? 0.032 : 0.028, now + 0.04);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + (this.bgmMode === 'combat' ? 0.36 : 0.95));
+      osc.connect(gain).connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + (this.bgmMode === 'combat' ? 0.38 : 1.0));
+
+      // 战斗低音战鼓脉冲
+      if (this.bgmMode === 'combat' && this.bgmStep % 2 === 1) {
+        const drum = this.ctx.createOscillator();
+        const dGain = this.ctx.createGain();
+        drum.type = 'sine';
+        drum.frequency.setValueAtTime(115, now);
+        drum.frequency.exponentialRampToValueAtTime(48, now + 0.14);
+        dGain.gain.setValueAtTime(0.045, now);
+        dGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        drum.connect(dGain).connect(this.ctx.destination);
+        drum.start(now);
+        drum.stop(now + 0.17);
+      }
+    }, intervalMs);
   }
 
   private getContext(): AudioContext | null {

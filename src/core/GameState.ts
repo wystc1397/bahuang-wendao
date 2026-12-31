@@ -102,8 +102,13 @@ export function migrateSave(save: SaveData): SaveData {
     save.gacha = createDefaultGachaState();
   }
   if (!save.minigames) {
-    save.minigames = { snakeBest: 0, sudokuCleared: 0, matchBest: 0, claimedMilestones: [] };
+    save.minigames = { snakeBest: 0, sudokuCleared: 0, matchBest: 0, merge2048Best: 0, claimedMilestones: [] };
   }
+  if (typeof save.minigames.merge2048Best !== 'number') save.minigames.merge2048Best = 0;
+  if (typeof save.towerFloor !== 'number') save.towerFloor = 0;
+  if (!save.conqueredSects) save.conqueredSects = [];
+  if (!save.defeatedBosses) save.defeatedBosses = [];
+  if (!save.claimedAchievements) save.claimedAchievements = [];
   return save;
 }
 
@@ -152,7 +157,12 @@ export function createNewSave(
     artifactLoadout: [null, null, null],
     activeArtifactSlot: 0,
     gacha: createDefaultGachaState(),
-    minigames: { snakeBest: 0, sudokuCleared: 0, matchBest: 0, claimedMilestones: [] },
+    minigames: { snakeBest: 0, sudokuCleared: 0, matchBest: 0, merge2048Best: 0, claimedMilestones: [] },
+    companionNpcId: null,
+    towerFloor: 0,
+    conqueredSects: [],
+    defeatedBosses: [],
+    claimedAchievements: [],
     materials: [
       { id: 'pill_hp_1', count: 5 },
       { id: 'pill_mp_1', count: 4 },
@@ -455,13 +465,20 @@ export function advanceDays(save: SaveData, days: number): string | null {
 
     const extras: string[] = [];
 
-    // 1. 宗门月俸与悬赏刷新
+    // 1. 宗门月俸与一统附属宗门进贡
     if (save.sect && save.sect.sectId) {
       const info = SECT_RANK_INFO[save.sect.rank];
-      if (info.salaryGold > 0) {
-        save.gold += info.salaryGold;
-        save.daoEssence = (save.daoEssence || 0) + info.salaryDao;
-        extras.push(`领宗门俸禄 +${info.salaryGold}灵石/+${info.salaryDao}道韵`);
+      const vassalCnt = save.conqueredSects?.length || 0;
+      const tributeGold = vassalCnt * 650;
+      const tributeDao = vassalCnt * 120;
+      if (info.salaryGold + tributeGold > 0) {
+        save.gold += info.salaryGold + tributeGold;
+        save.daoEssence = (save.daoEssence || 0) + info.salaryDao + tributeDao;
+        extras.push(
+          `领宗门俸禄${vassalCnt > 0 ? `(含${vassalCnt}附属宗门进贡)` : ''} +${info.salaryGold + tributeGold}灵石/+${
+            info.salaryDao + tributeDao
+          }道韵`
+        );
       }
       save.sect.tasks = generateSectTasks(save.realmIndex);
       save.sect.monthTasksRefreshed = monthKey;
