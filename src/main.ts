@@ -2,6 +2,7 @@ import './styles/ink.css';
 import { createCultivatorSvg } from './art/Sprites';
 import { CombatConfig, CombatEngine, CombatHudSnapshot, CombatResult } from './combat/CombatEngine';
 import { AudioEngine } from './core/AudioEngine';
+import { PwaManager } from './core/PwaManager';
 import {
   addLog,
   addMaterial,
@@ -46,12 +47,8 @@ let mapView: WorldMapView | null = null;
 let combatEngine: CombatEngine | null = null;
 let selectedNode: MapNode | null = null;
 
-// 注册离线缓存 Service Worker（支持 iPhone PWA 断网启动）
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
-  });
-}
+// 初始化 PWA（离线预缓存、热更新提示、桌面安装引导）
+PwaManager.init();
 
 function cleanupViews(): void {
   if (mapView) {
@@ -172,8 +169,17 @@ function renderTitleScreen(): void {
               <div class="trait-grid">${traitsHtml}</div>
             </div>
 
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
-              <span style="font-size:11px;color:var(--ink-soft);">已支持 PWA 离线缓存，添加到主屏幕断网可玩</span>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                ${
+                  PwaManager.isStandalone
+                    ? `<span class="tag-pill" style="background:rgba(45,106,91,0.12);color:var(--jade);border-color:var(--jade);">✓ 独立 App · 离线就绪</span>`
+                    : `<button class="ink-btn ghost" id="btn-pwa-install" style="padding:5px 10px;font-size:12px;">${
+                        PwaManager.canNativeInstall ? '⬇ 安装到桌面' : '📱 添加到主屏幕'
+                      }</button>
+                       <span style="font-size:11px;color:var(--ink-soft);">支持 PWA 全屏离线畅玩</span>`
+                }
+              </div>
               <button class="ink-btn primary" id="btn-start" style="padding:9px 22px;font-size:15px;">踏入仙途</button>
             </div>
           </div>
@@ -223,6 +229,12 @@ function renderTitleScreen(): void {
           renderTitleScreen();
         }
       });
+    });
+
+    document.getElementById('btn-pwa-install')?.addEventListener('click', () => {
+      AudioEngine.unlock();
+      AudioEngine.playClick();
+      PwaManager.promptInstall();
     });
 
     document.getElementById('btn-start')?.addEventListener('click', () => {

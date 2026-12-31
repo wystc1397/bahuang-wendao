@@ -1,4 +1,5 @@
 import { AudioEngine } from '../core/AudioEngine';
+import { PwaManager } from '../core/PwaManager';
 import {
   addLog,
   addMaterial,
@@ -1053,12 +1054,32 @@ export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onI
   const render = () => {
     const logsHtml = save.logs.map((l) => `<div style="font-size:12px;padding:3px 0;border-bottom:1px dashed var(--ink-faint);">${l}</div>`).join('');
     body.innerHTML = `
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
         <button class="ink-btn" data-bgm>${AudioEngine.bgmMuted ? '开启古风BGM' : '关闭古风BGM'}</button>
         <button class="ink-btn" data-mute>${AudioEngine.muted ? '开启战斗音效' : '静音战斗音效'}</button>
         <button class="ink-btn jade" data-export>复制存档码</button>
         <button class="ink-btn" data-import>导入存档码</button>
         <button class="ink-btn primary" data-title>返回主界面</button>
+      </div>
+      <div class="pwa-status-card">
+        <div style="font-size:12px;line-height:1.5;">
+          <strong>PWA 离线应用</strong> ·
+          <span>${PwaManager.isStandalone ? '独立桌面 App 模式' : '浏览器模式'}</span> ·
+          <span style="color:${PwaManager.isOnline ? 'var(--jade)' : 'var(--vermilion)'};">${PwaManager.isOnline ? '在线' : '离线运行中'}</span>
+          ${PwaManager.offlineReady ? ' · <span style="color:var(--jade);">离线缓存就绪</span>' : ''}
+        </div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${
+            !PwaManager.isStandalone
+              ? `<button class="ink-btn jade" style="padding:4px 9px;font-size:12px;" data-pwa-install>${
+                  PwaManager.canNativeInstall ? '一键安装 App' : '添加到主屏幕'
+                }</button>`
+              : ''
+          }
+          <button class="ink-btn" style="padding:4px 9px;font-size:12px;" data-pwa-update>${
+            PwaManager.hasUpdate ? '✦ 立即更新版本' : '检查版本更新'
+          }</button>
+        </div>
       </div>
       <h4 style="margin:0 0 6px;">近期修行纪事</h4>
       <div style="max-height:200px;overflow-y:auto;background:rgba(255,255,255,0.5);padding:8px;border:1px solid var(--ink-faint);border-radius:4px;">
@@ -1096,6 +1117,18 @@ export function openSettingsModal(save: SaveData, onReturnTitle: () => void, onI
       showToast('存档导入成功！');
       backdrop.remove();
       onImported(loaded);
+    });
+    body.querySelector('[data-pwa-install]')?.addEventListener('click', () => {
+      AudioEngine.playClick();
+      PwaManager.promptInstall();
+    });
+    body.querySelector('[data-pwa-update]')?.addEventListener('click', () => {
+      AudioEngine.playClick();
+      if (PwaManager.hasUpdate) {
+        PwaManager.applyUpdate();
+      } else {
+        PwaManager.checkForUpdate();
+      }
     });
     body.querySelector('[data-title]')?.addEventListener('click', () => {
       SaveManager.save(save);
