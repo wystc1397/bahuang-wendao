@@ -47,7 +47,7 @@ class PwaManagerImpl {
     this.listeners.forEach((fn) => fn());
   }
 
-  init(): void {
+  init(artReady: Promise<void>): void {
     if (this.initialized || typeof window === 'undefined') return;
     this.initialized = true;
 
@@ -90,7 +90,9 @@ class PwaManagerImpl {
         window.location.reload();
       });
 
-      window.addEventListener('load', () => {
+      window.addEventListener('load', async () => {
+        // Avoid starting a second queue of downloads during the first visit.
+        if (!navigator.serviceWorker.controller) await artReady;
         navigator.serviceWorker
           .register('./sw.js', { scope: './' })
           .then((reg) => {

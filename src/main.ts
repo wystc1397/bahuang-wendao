@@ -52,9 +52,6 @@ let mapView: WorldMapView | null = null;
 let combatEngine: CombatEngine | null = null;
 let selectedNode: MapNode | null = null;
 
-// 初始化 PWA（离线预缓存、热更新提示、桌面安装引导）
-PwaManager.init();
-
 function cleanupViews(): void {
   if (mapView) {
     mapView.destroy();
@@ -1142,6 +1139,4 @@ function startCombat(config: CombatConfig): void {
   });
 }
 
-preloadGameAssets(() => {
-  renderTitleScreen();
-});
+PwaManager.init(preloadGameAssets(renderTitleScreen));

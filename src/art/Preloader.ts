@@ -18,6 +18,10 @@ const STAGE_TIPS = [
 const assets = Object.entries(ART_GLOB).map(([path, url]) => ({
   path, url, image: new Image(), ready: false,
 }));
+// Prioritize the title and starting village on slow connections.
+const firstView = new Set(['./heroes.webp', './items.webp', './scenes/west.webp',
+  './actors/places.webp', './initiate.webp', './weapons.webp', './actors/mobs.webp']);
+assets.sort((a, b) => Number(firstView.has(b.path)) - Number(firstView.has(a.path)));
 type Asset = typeof assets[number];
 
 export function artImage(path: string): HTMLImageElement {
@@ -48,7 +52,7 @@ function loadImage(asset: Asset, retry: boolean): Promise<boolean> {
     const timer = window.setTimeout(() => {
       finish(false);
       image.removeAttribute('src');
-    }, 12000);
+    }, 180000);
     image.onerror = () => finish(false);
     image.onload = () => {
       if (image.decode) image.decode().then(() => finish(true), () => finish(false));
@@ -62,6 +66,8 @@ export async function preloadGameAssets(onReadyToRender: () => void) {
   const loader = document.getElementById('boot-loader')!;
   const detail = document.getElementById('boot-detail')!;
   const actions = document.getElementById('boot-actions')!;
+  const retryButton = document.getElementById('boot-retry')!;
+  const hint = document.getElementById('boot-hint')!;
   const total = assets.length;
   const missing = () => assets.filter(a => !a.ready);
   let entered = false;
@@ -101,8 +107,15 @@ export async function preloadGameAssets(onReadyToRender: () => void) {
     loading = true;
     actions.hidden = true;
     if (!entered) progress(first ? undefined : '正在修复缺失图集…');
+    const slow = window.setTimeout(() => {
+      if (entered) return;
+      hint.textContent = '图集仍在下载，可先进入游戏，图片会陆续显示。';
+      retryButton.hidden = true;
+      actions.hidden = false;
+    }, 8000);
     if (first) await batch(false);
     if (missing().length && (!first || navigator.onLine)) await batch(true);
+    window.clearTimeout(slow);
     loading = false;
     const failed = missing();
     if (!failed.length) {
@@ -116,13 +129,15 @@ export async function preloadGameAssets(onReadyToRender: () => void) {
       console.warn('未加载的游戏图集', failed.map(a => a.path));
       if (!entered) {
         progress(`${failed.length} 张图集加载失败`);
+        hint.textContent = '请联网重试。暂时进入后，恢复联网会自动补图。';
+        retryButton.hidden = false;
         actions.hidden = false;
       }
       window.addEventListener('online', retry);
     }
   }
   function retry() { void run(); }
-  document.getElementById('boot-retry')!.onclick = retry;
+  retryButton.onclick = retry;
   document.getElementById('boot-continue')!.onclick = enter;
   await run(true);
 }

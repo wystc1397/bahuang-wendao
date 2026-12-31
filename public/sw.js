@@ -25,7 +25,7 @@ async function installAssets() {
   const queue = [...PRECACHE_URLS];
   async function worker() {
     for (let url = queue.shift(); url; url = queue.shift()) {
-      const response = await fetchAsset(url, 'reload');
+      const response = await fetchAsset(url, ART_INTEGRITY[url] ? 'default' : 'reload');
       if (!response.ok || (url.endsWith('.webp') && !response.headers.get('content-type')?.startsWith('image/'))) {
         throw new Error('无法缓存游戏资源 ' + url);
       }
